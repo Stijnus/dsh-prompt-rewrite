@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.6 — 2026-12-05
+
+### Changed
+
+- Call the plugin "Prompt Rewrite" wherever it is shown. The npm package has
+  been `dsh-prompt-rewrite` since 0.2.2, but the Settings row, the composer
+  control's labels, the icon's accessible name, the market feed entry and the
+  source banners still said "Prompt Optimizer", disagreeing with npm and with
+  the plugin market listing.
+- Drop the upstream engine's brand from the locale and market descriptions.
+  `package.json` and the README still name `oss-prompt-optimizer`. No route,
+  plugin id or stored preference key changed.
+
 ## 0.2.5 — 2026-10-28
 
 ### Changed
