@@ -32,9 +32,9 @@
         "zh": "发送前优化输入框草稿：✨ 按钮把草稿改写为纯文本 / 分段 / 角色·任务·目标三种形态，流式预览并可一键使用或撤销，使用当前会话模型。"
       },
       "author": "stijnus",
-      "homepage": "https://github.com/Stijnus/dsh-prompt-optimizer",
+      "homepage": "https://github.com/Stijnus/dsh-prompt-rewrite",
       "repository": {
-        "url": "https://github.com/Stijnus/dsh-prompt-optimizer"
+        "url": "https://github.com/Stijnus/dsh-prompt-rewrite"
       },
       "metadata": {
         "category": "ui-experience",

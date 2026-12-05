@@ -37,11 +37,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Stijnus/dsh-prompt-optimizer.git"
+    "url": "git+https://github.com/Stijnus/dsh-prompt-rewrite.git"
   },
-  "homepage": "https://github.com/Stijnus/dsh-prompt-optimizer#readme",
+  "homepage": "https://github.com/Stijnus/dsh-prompt-rewrite#readme",
   "bugs": {
-    "url": "https://github.com/Stijnus/dsh-prompt-optimizer/issues"
+    "url": "https://github.com/Stijnus/dsh-prompt-rewrite/issues"
   },
   "dsh": {
     "bundle": {

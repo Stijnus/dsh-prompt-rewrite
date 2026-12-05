@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/dsh-prompt-rewrite?label=npm&color=blue)](https://www.npmjs.com/package/dsh-prompt-rewrite)
 [![npm provenance](https://img.shields.io/badge/npm%20provenance-SLSA%20v1-brightgreen)](https://www.npmjs.com/package/dsh-prompt-rewrite)
-[![test](https://github.com/Stijnus/dsh-prompt-optimizer/actions/workflows/test.yml/badge.svg)](https://github.com/Stijnus/dsh-prompt-optimizer/actions/workflows/test.yml)
+[![test](https://github.com/Stijnus/dsh-prompt-rewrite/actions/workflows/test.yml/badge.svg)](https://github.com/Stijnus/dsh-prompt-rewrite/actions/workflows/test.yml)
 [![license](https://img.shields.io/npm/l/dsh-prompt-rewrite)](LICENSE)
 
 [English](./README.md) · [中文](./README.zh-CN.md)
@@ -64,7 +64,7 @@ dsh plugin --profile web add dsh-prompt-rewrite
 
 Restart the Harness (or refresh the Web UI). A ✨ **Optimize prompt** control appears next to the composer send button.
 
-<sub>More from this suite: [Moodboard](https://github.com/Stijnus/dsh-moodboard) · [Composer Predictions](https://github.com/Stijnus/dsh-composer-predictions) · [Move to Workspace](https://github.com/Stijnus/dsh-move-to-workspace) · [Workspace Status](https://github.com/Stijnus/dsh-workspace-status) · [Prompt Rewrite](https://github.com/Stijnus/dsh-prompt-optimizer)</sub>
+<sub>More from this suite: [Moodboard](https://github.com/Stijnus/dsh-moodboard) · [Composer Predictions](https://github.com/Stijnus/dsh-composer-predictions) · [Move to Workspace](https://github.com/Stijnus/dsh-move-to-workspace) · [Workspace Status](https://github.com/Stijnus/dsh-workspace-status) · [Prompt Rewrite](https://github.com/Stijnus/dsh-prompt-rewrite)</sub>
 
 <sub>⭐ If this saves you a step, a star helps the next DSH user find it.</sub>
 
@@ -89,7 +89,7 @@ reads, so it appears in Settings → Plugin Market next to Composer Predictions:
 This repository also publishes its own format-1 index, for anyone who wants a
 focused source:
 
-- `https://raw.githubusercontent.com/Stijnus/dsh-prompt-optimizer/main/market-index.json`
+- `https://raw.githubusercontent.com/Stijnus/dsh-prompt-rewrite/main/market-index.json`
 
 Market sources are cached for 10 minutes per URL by the Host, so a newly
 published version can take that long to show up in an open market panel.

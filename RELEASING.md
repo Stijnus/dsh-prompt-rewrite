@@ -22,7 +22,7 @@ npm must be told which repository and workflow may publish this package.
    **Settings**.
 3. Under **Trusted publishing**, add a **GitHub Actions** publisher:
    - Organization or user: `Stijnus`
-   - Repository: `dsh-prompt-optimizer`
+   - Repository: `dsh-prompt-rewrite`
    - Workflow filename: `release.yml`
    - Environment: leave empty
    - Allowed actions: enable direct `npm publish`
