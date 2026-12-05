@@ -1,5 +1,5 @@
 /**
- * Browser half of the Prompt Optimizer plugin.
+ * Browser half of the Prompt Rewrite plugin.
  *
  * Adds two composer entries:
  * - `conversation.input.right` — a ✨ control that rewrites the current draft.
@@ -38,7 +38,7 @@ window.__ModuleLoader__.load({
 
     const DICTIONARIES = {
       en: {
-        label: 'Prompt optimizer',
+        label: 'Prompt rewrite',
         actionOptimize: 'Optimize prompt',
         actionOptimizing: 'Optimizing…',
         panelTitle: 'Optimized prompt',
@@ -65,7 +65,7 @@ window.__ModuleLoader__.load({
         styleRoleTaskGoalShort: 'role-task-goal',
       },
       zh: {
-        label: '提示词优化',
+        label: '提示词改写',
         actionOptimize: '优化提示词',
         actionOptimizing: '优化中…',
         panelTitle: '优化后的提示词',

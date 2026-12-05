@@ -1,4 +1,4 @@
-# Prompt Optimizer bundle: insert the Host half into the composed profile.
+# Prompt Rewrite bundle: insert the Host half into the composed profile.
 # The row is referenced by package name and resolved through the profile's
 # node_modules.
 - insert:

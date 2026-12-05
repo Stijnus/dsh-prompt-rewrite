@@ -1,5 +1,5 @@
 /**
- * Host half of the Prompt Optimizer plugin.
+ * Host half of the Prompt Rewrite plugin.
  *
  * Two same-origin endpoints serve the composer and its settings row:
  * - `POST /prompt-optimizer/optimize` streams `meta`, `delta`, `done`, `error`.
@@ -11,11 +11,11 @@
  * default, overridable per request by the Client's General settings row.
  *
  * The rewrite itself is not re-implemented here: the system prompt comes from
- * the `oss-prompt-optimizer` package (in-harness name "Prompt Optimizer"),
- * whose `buildOptimizePrompt()` builds the Role/Task/Context/Format meta-prompt
- * and `detectLanguage()` picks the meta-prompt language. This plugin only wires that
- * engine to the composer and streams the answer back; nothing is written to the
- * Session, and the user's draft is never modified by the Host.
+ * the `oss-prompt-optimizer` package, whose `buildOptimizePrompt()` builds the
+ * Role/Task/Context/Format meta-prompt and `detectLanguage()` picks the meta-prompt
+ * language. This plugin only wires that engine to the composer and streams the
+ * answer back; nothing is written to the Session, and the user's draft is never
+ * modified by the Host.
  */
 
 import z from '@deepseek-ai/schemastery'

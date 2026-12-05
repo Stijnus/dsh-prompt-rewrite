@@ -75,7 +75,7 @@ dsh plugin --profile web add dsh-prompt-rewrite
 ```
 
 Then restart the Harness (or refresh the page for the Client half). The plugin
-appears in Settings → Plugins as **Prompt Optimizer**.
+appears in Settings → Plugins as **Prompt Rewrite**.
 
 Compatibility: DSH `>=0.2.1-rc.3 <0.3.0-0`, Node `>=20`.
 
@@ -96,9 +96,10 @@ published version can take that long to show up in an open market panel.
 
 ## Where the rewrite logic lives
 
-This plugin does **not** re-implement prompt rewriting. It imports the engine
-from the published **Prompt Optimizer** implementation,
-[`oss-prompt-optimizer`](https://www.npmjs.com/package/oss-prompt-optimizer).
+This plugin does **not** re-implement prompt rewriting. It imports the
+engine from the published
+[`oss-prompt-optimizer`](https://www.npmjs.com/package/oss-prompt-optimizer)
+package.
 
 | Layer | Module | Symbol |
 | --- | --- | --- |
