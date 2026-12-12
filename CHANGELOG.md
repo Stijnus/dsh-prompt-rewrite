@@ -56,6 +56,16 @@
 - The defaults endpoint answers in its JSON shape even when a service is
   missing, and an empty provider/model pair is no longer accepted as a route.
 
+### Release
+
+- The first 0.2.7 publish failed in CI with `ENEEDAUTH`: the repository had been
+  renamed, but npm's trusted publisher still named its previous path
+  (`Stijnus/dsh-prompt-optimizer`), so the OIDC claim never matched and npm
+  minted no publish token. It is now bound to `Stijnus/dsh-prompt-rewrite` and
+  `.github/workflows/release.yml`; re-running the same tagged workflow
+  published, and the artifact carries SLSA v1 provenance naming the new
+  repository. Neither the tag nor the version changed.
+
 ## 0.2.6 — 2026-12-05
 
 ### Changed
