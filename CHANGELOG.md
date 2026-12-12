@@ -66,7 +66,8 @@
   published, and the artifact carries SLSA v1 provenance naming the new
   repository. Neither the tag nor the version changed. The checklist for this
   error is in [RELEASING.md](RELEASING.md#troubleshooting); the panel messages
-  are listed in the [README troubleshooting table](README.md#troubleshooting).
+  are listed in the [README troubleshooting table](README.md#troubleshooting)
+  ([中文](README.zh-CN.md#故障排查)).
 
 ## 0.2.6 — 2026-12-05
 

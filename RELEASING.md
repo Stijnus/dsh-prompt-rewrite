@@ -102,7 +102,8 @@ unrelated local tags and blur the gated tag push that starts the publish.
 ## Troubleshooting
 
 This file covers publishing. The panel errors a user can hit are listed in the
-[README troubleshooting table](README.md#troubleshooting).
+troubleshooting table, in [English](README.md#troubleshooting) or
+[Chinese](README.zh-CN.md#故障排查).
 
 ### `ENEEDAUTH` at the publish step
 
