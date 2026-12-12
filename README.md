@@ -67,9 +67,10 @@ produced it.
   every attempt; a second rewrite of the same session supersedes the first; a
   closed tab aborts the model call.
 
-> **Package name:** install `dsh-prompt-rewrite`. The GitHub repository is named
-> `dsh-prompt-optimizer`, but that is not this plugin’s npm package name. The
-> rewrite engine is [`oss-prompt-optimizer`](https://www.npmjs.com/package/oss-prompt-optimizer).
+> **Package name:** install `dsh-prompt-rewrite`. The unscoped npm name
+> `dsh-prompt-optimizer` belongs to another author, and the old scoped
+> `@stijnus/dsh-prompt-optimizer` points here. The rewrite engine is
+> [`oss-prompt-optimizer`](https://www.npmjs.com/package/oss-prompt-optimizer).
 
 [Install](#quick-start) · [Local walkthrough](#try-a-rewrite) · [Prompt styles](#prompt-style) · [Troubleshooting](#troubleshooting) · [Implementation](#where-the-rewrite-logic-lives)
 
