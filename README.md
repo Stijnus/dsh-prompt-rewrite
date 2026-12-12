@@ -1,29 +1,111 @@
 # dsh-prompt-rewrite
 
-[![npm](https://img.shields.io/npm/v/dsh-prompt-rewrite?label=npm&color=blue)](https://www.npmjs.com/package/dsh-prompt-rewrite)
+[English](./README.md) · [中文](./README.zh-CN.md)
+
+[![npm](https://img.shields.io/npm/v/dsh-prompt-rewrite)](https://www.npmjs.com/package/dsh-prompt-rewrite)
 [![npm provenance](https://img.shields.io/badge/npm%20provenance-SLSA%20v1-brightgreen)](https://www.npmjs.com/package/dsh-prompt-rewrite)
 [![test](https://github.com/Stijnus/dsh-prompt-rewrite/actions/workflows/test.yml/badge.svg)](https://github.com/Stijnus/dsh-prompt-rewrite/actions/workflows/test.yml)
 [![license](https://img.shields.io/npm/l/dsh-prompt-rewrite)](LICENSE)
+[![topic](https://img.shields.io/badge/topic-dsh--plugin-blue)](https://github.com/topics/dsh-plugin)
 
-[English](./README.md) · [中文](./README.zh-CN.md)
+Rewrite the composer draft into a structured prompt before you send it. A ✨
+**Optimize prompt** control next to the send button streams the rewrite from the
+session's own model into a panel with **Use**, **Undo**, **Copy**, and **Close**.
+Nothing is sent to the agent: the draft changes only when you press **Use**,
+the answer is checked against the chosen style before it is offered, and an
+over-long draft is refused rather than quietly cut.
 
-A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) plugin that
-optimizes the prompt you are about to send.
+**Current release: [latest on npm](https://www.npmjs.com/package/dsh-prompt-rewrite)** · [Install](#install) · [Usage](#usage) · [中文说明](#中文说明)
 
-It adds a ✨ **Optimize prompt** control next to the composer send button.
-Clicking it rewrites the current draft into a structured prompt and streams the
-result into a panel above the composer, with **Use**, **Undo**, **Copy**, and
-**Close**. Nothing is sent to the agent; the draft is only replaced when you
-click **Use**, and **Use** waits while a message is being sent. Reference chips
-(`@file`) and quote blocks in the draft become plain text when a rewrite is
-applied; the panel says how many chips are affected.
+- **One control, four actions** — ✨ **Optimize prompt** rewrites the current
+  draft; **Use** replaces it, **Undo** restores the pre-Use text, **Copy** keeps
+  the result separately, and **Close** leaves the draft untouched.
+- **Three prompt styles** — `plain` (default), `sections`, or
+  `role-task-goal`, picked in Settings → General → Prompt style and stored as a
+  per-browser override, with **Profile default** always available to clear it.
+- **The model you are already on** — the composer's pending model is used when
+  its adapter accepts it, then the Session's last route, then the profile
+  default. The panel names the model and style that answered.
+- **Contract-checked output** — a missing heading, a too-thin body, headings in
+  `plain`, or a missing Role/Task/Goal label earns exactly one retry with the
+  defect as the engine's diagnosis; an answer that still misses is shown, not
+  hidden.
+- **No half-written prompt** — drafts over 6,000 characters are refused, a hit
+  output limit buys one larger budget then fails with `truncated`, one 90 s
+  deadline covers every attempt, and nothing is written to the Session log.
 
-It runs on the model the composer is set to use: the panel shows which model and
-style actually answered. When that model is no longer mounted, the rewrite falls
-back to the session's last route and then to the profile default. It never writes
-to the Session log.
+## Demo
 
-### Prompt style
+![Illustrative walkthrough: draft, optimize, structured prompt, Use](https://raw.githubusercontent.com/Stijnus/dsh-prompt-rewrite/main/docs/demo.gif?v=0.2.7)
+
+<sub>Illustrative walkthrough · draft → structured prompt → Use. The live panel follows your session model and prompt style.</sub>
+
+[Install](#install) · [Usage](#usage) · [How it works](#how-it-works) · [Changelog](CHANGELOG.md)
+
+## Quick start
+
+```sh
+dsh plugin --profile web add dsh-prompt-rewrite
+```
+
+Restart the Harness (or refresh the Web UI). A ✨ **Optimize prompt** control appears next to the composer send button.
+
+<sub>More from this suite: [Moodboard](https://github.com/Stijnus/dsh-moodboard) · [Composer Predictions](https://github.com/Stijnus/dsh-composer-predictions) · [Workspace Status](https://github.com/Stijnus/dsh-workspace-status) · [Workspace Studio](https://github.com/Stijnus/dsh-workspace-studio) · [Snippets](https://github.com/Stijnus/dsh-composer-snippets) · [Skills Studio](https://github.com/Stijnus/dsh-skills-studio) · [Rev Eng](https://github.com/Stijnus/dsh-rev-eng)</sub>
+
+<sub>⭐ If this saves you a step, a star helps the next DSH user find it.</sub>
+
+## Install
+
+Requires Harness `>=0.2.1-rc.3 <0.3.0-0` and Node `>=22` (the rewrite engine's
+own floor). The bundle targets the Web profile: the desktop app or the Web UI.
+
+In the **DeepSeek Harness desktop app**: **Settings → Plugin Market**, then
+install **Prompt Rewrite**. From a terminal with a DSH profile:
+
+```sh
+dsh plugin --profile <name> add dsh-prompt-rewrite
+```
+
+Then restart the Harness (or refresh the page for the Client half). The plugin
+appears in Settings → Plugins as **Prompt Rewrite**.
+
+### Market index
+
+The Stijnus suite index that the desktop profile already reads lists this plugin
+next to Composer Predictions:
+
+- `https://raw.githubusercontent.com/Stijnus/dsh-composer-predictions/main/market-index.json`
+
+This repository also publishes its own format-1 index, for a focused source:
+
+- `https://raw.githubusercontent.com/Stijnus/dsh-prompt-rewrite/main/market-index.json`
+
+Market sources are cached for 10 minutes per URL by the Host, so a newly
+published version can take that long to appear in an open market panel.
+
+> **Package name:** install `dsh-prompt-rewrite`. The unscoped npm name
+> `dsh-prompt-optimizer` belongs to another author, and the old scoped
+> `@stijnus/dsh-prompt-optimizer` points here. The rewrite engine is
+> [`oss-prompt-optimizer`](https://www.npmjs.com/package/oss-prompt-optimizer).
+
+## Usage
+
+1. Type a draft in the composer.
+2. Click ✨ **Optimize prompt** — it is disabled while a rewrite is running or
+   the draft is empty. Activating it from the keyboard moves focus into the
+   panel it opens.
+3. Watch the rewrite stream into the panel above the composer. The header badge
+   names the model and style that actually answered.
+4. **Use** replaces the draft and makes **Undo** primary; **Copy** keeps the
+   result separately; **Close** leaves the draft untouched. **Use** waits while
+   a message is being sent, and a composer that cannot replace text reports it
+   instead of claiming success.
+
+Applying replaces the whole draft with plain text, so `@file` reference chips
+become their flattened text form; before you apply, the panel says how many
+references are affected.
+
+### Prompt styles
 
 The rewritten prompt can take three shapes, chosen in **Settings → General →
 Prompt style**:
@@ -36,19 +118,8 @@ Prompt style**:
 
 The row stores a per-browser override and always offers **Profile default**,
 which clears it again. A profile can set the default for everyone through the
-plugin's `Config`:
-
-```yaml
-- id: prompt-optimizer
-  name: 'dsh-prompt-rewrite'
-  config:
-    outputStyle: sections
-    timeoutMs: 120000
-```
-
-Until the row is changed it follows that profile default; an override in the row
-wins for requests from that browser. The result panel names the style that
-produced it.
+plugin's `Config` (see [Configuration](#configuration)). The result panel names
+the style that produced it.
 
 ### What the rewrite guarantees
 
@@ -56,132 +127,82 @@ produced it.
   role-task-goal: a missing heading, a too-thin body, or an output that ignored
   the requested shape is retried once with that defect as the engine's
   diagnosis. An answer that still misses is shown rather than hidden.
-- **No cut-off prompt.** Hitting the output limit first earns one larger budget;
-  if it still runs out the rewrite fails with `truncated` instead of offering a
-  half-written prompt for **Use**.
-- **No silent truncation.** Drafts over 6 000 characters are refused with a
+- **No cut-off prompt.** Hitting the output limit first earns one larger budget
+  (1,600 → 3,200 tokens); if it still runs out the rewrite fails with
+  `truncated` instead of offering a half-written prompt for **Use**.
+- **No silent truncation.** Drafts over 6,000 characters are refused with a
   message, never rewritten from a prefix.
 - **Chrome stripped.** One wrapping code fence and a leading "Here is the
   optimized prompt:" line are removed before the panel shows the answer.
 - **Bounded.** One deadline (90 s by default, `timeoutMs` in `Config`) covers
-  every attempt; a second rewrite of the same session supersedes the first; a
+  every attempt; a second rewrite of the same Session supersedes the first; a
   closed tab aborts the model call.
 
-> **Package name:** install `dsh-prompt-rewrite`. The unscoped npm name
-> `dsh-prompt-optimizer` belongs to another author, and the old scoped
-> `@stijnus/dsh-prompt-optimizer` points here. The rewrite engine is
-> [`oss-prompt-optimizer`](https://www.npmjs.com/package/oss-prompt-optimizer).
+## 中文说明
 
-[Install](#quick-start) · [Local walkthrough](#try-a-rewrite) · [Prompt styles](#prompt-style) · [Troubleshooting](#troubleshooting) · [Implementation](#where-the-rewrite-logic-lives)
+发送前把草稿一键**改写为结构化提示词**，流式显示结果，可预览、可撤销，使用当前输入框选中的模型。
 
-## Try a rewrite
+- 发送按钮旁的 ✨ **优化提示词** 把草稿改写为纯文本（默认）、分段或「角色·任务·目标」，在 **设置 → 通用 → 提示词形态** 中切换，该行始终提供 **配置文件默认** 用来清除覆盖值。
+- 结果先校验再给出：形态不符会自动带上问题说明重试一次，仍不合格也会如实展示；触到输出上限会先扩容一次，仍不够则报错，不会把半截提示词交给你点「使用」。
+- 草稿超过 6000 字符会被拒绝并提示，不会只改写前半段；引用芯片（`@文件`）在应用后会变成纯文本。
+- 安装：**设置 → 插件市场 → `dsh-prompt-rewrite`**，或 `dsh plugin --profile web add dsh-prompt-rewrite`，然后重启 Harness（或刷新 Web 界面）。
+- 改写会真实调用模型并可能产生费用，但不会写入会话日志，也不会自动发送草稿。
 
-After installation, enter a draft such as “Build a task list for my team” and click **Optimize prompt**. Review the completed result, choose **Use** to replace the draft, or **Copy** to keep it separately. **Undo** restores the draft captured when you clicked Use.
+完整说明见 [README.zh-CN.md](./README.zh-CN.md)。
 
-This is a suggested local walkthrough, not a recorded demo. Output depends on your session’s model and selected prompt style. Rewriting calls the model and may incur provider charges; it does not send the rewritten draft as a conversation turn.
+## How it works
 
-## Quick start
+- **Host half** — registers two same-origin, owner-only endpoints on the Harness
+  web server: `POST /prompt-optimizer/optimize` streams SSE (`meta`, `reset`,
+  `delta`, `done`, `error`) and `GET /prompt-optimizer/defaults` reports the
+  profile-configured style for the settings row.
+- A rewrite request carries the draft, the requested style, and the composer's
+  pending route. The Host prepares the first route that accepts the call — the
+  composer's model, then the Session's last route, then the profile default —
+  and sends the `meta` event before any text.
+- The draft is `$`-escaped before it reaches `buildOptimizePrompt()`: the engine
+  splices it in with a string replacement, so `$'`, `` $` `` and `$&` in a draft
+  (regex, `sed`, shell) would otherwise delete text, duplicate the prompt
+  prefix, or inject the placeholder itself.
+- The answer is validated with the engine's exported checks, retried once with a
+  diagnosis, and streamed back. A second rewrite of the same Session aborts the
+  first; a disconnect aborts the model call; one deadline covers every attempt.
+- **Client half** — registers the ✨ control into `conversation.input.right`, the
+  result panel into `conversation.input.dock`, and the style row into
+  `settings.general.item`. It sends the draft, aborts superseded requests,
+  follows the stream unless you scroll up, and replaces the draft only through
+  the composer's `setDraft`.
 
-```sh
-dsh plugin --profile web add dsh-prompt-rewrite
-```
+### Where the rewrite logic lives
 
-Restart the Harness (or refresh the Web UI). A ✨ **Optimize prompt** control appears next to the composer send button.
-
-<sub>More from this suite: [Moodboard](https://github.com/Stijnus/dsh-moodboard) · [Composer Predictions](https://github.com/Stijnus/dsh-composer-predictions) · [Move to Workspace](https://github.com/Stijnus/dsh-move-to-workspace) · [Workspace Status](https://github.com/Stijnus/dsh-workspace-status) · [Prompt Rewrite](https://github.com/Stijnus/dsh-prompt-rewrite)</sub>
-
-<sub>⭐ If this saves you a step, a star helps the next DSH user find it.</sub>
-
-## Install
-
-```sh
-dsh plugin --profile web add dsh-prompt-rewrite
-```
-
-Then restart the Harness (or refresh the page for the Client half). The plugin
-appears in Settings → Plugins as **Prompt Rewrite**.
-
-Desktop: install it from **Settings → Plugin Market** instead; the command above
-writes the `web` profile.
-
-Compatibility: DSH `>=0.2.1-rc.3 <0.3.0-0`, Node `>=22` (the rewrite engine's
-own floor).
-
-## Market
-
-The plugin is listed in the Stijnus market index that the desktop profile already
-reads, so it appears in Settings → Plugin Market next to Composer Predictions:
-
-- `https://raw.githubusercontent.com/Stijnus/dsh-composer-predictions/main/market-index.json`
-
-This repository also publishes its own format-1 index, for anyone who wants a
-focused source:
-
-- `https://raw.githubusercontent.com/Stijnus/dsh-prompt-rewrite/main/market-index.json`
-
-Market sources are cached for 10 minutes per URL by the Host, so a newly
-published version can take that long to show up in an open market panel.
-
-## Where the rewrite logic lives
-
-This plugin does **not** re-implement prompt rewriting. It imports the
-engine from the published
-[`oss-prompt-optimizer`](https://www.npmjs.com/package/oss-prompt-optimizer)
-package.
+The plugin does not re-implement prompt rewriting; it imports the engine from
+[`oss-prompt-optimizer`](https://www.npmjs.com/package/oss-prompt-optimizer).
 
 | Layer | Module | Symbol |
 | --- | --- | --- |
-| Meta-prompt builder | `oss-prompt-optimizer/lib/meta.js` | `buildOptimizePrompt(input, language, extraInstructions, examples, outputStyle, metaLanguage, diagnosis, templates, context, taskType, maxOutputTokens, profile, level, builtinExamples, compact, sceneRefEnabled)` |
-| Template data | `oss-prompt-optimizer/lib/templates.js` | `META_PROMPT`, `META_PROMPT_EN`, `DEFAULT_TEMPLATES` |
-| System-prompt wrapper | `oss-prompt-optimizer/lib/prompt.js` | `buildOptimizeSystem(ctx, input, outputLanguage, diagnosis, profile)` |
-| Rewrite executor (full service) | `oss-prompt-optimizer/lib/optimizer.js` | `class PromptOptimizerService`, `optimize(rawInput, options)` |
-| Output validation | `oss-prompt-optimizer/lib/validate.js` | `REQUIRED_SECTIONS`, `hasValidSections`, `truncateInput`, … |
+| Meta-prompt builder | `lib/meta.js` | `buildOptimizePrompt()` |
+| System-prompt wrapper | `lib/prompt.js` | `buildOptimizeSystem()` |
+| Rewrite executor | `lib/optimizer.js` | `PromptOptimizerService`, `optimize()` |
+| Output validation | `lib/validate.js` | `REQUIRED_SECTIONS`, `hasValidSections()`, `truncateInput()` |
 
-Those files sit behind the package's `exports` map, which only exposes the root,
-`./client`, `./cordis.patch.yml`, and `./package.json`. The root re-exports the
-functions this plugin needs, so the supported import is:
+The engine's `exports` map exposes only the root, `./client`,
+`./cordis.patch.yml`, and `./package.json`, so the supported import is
+`import { buildOptimizePrompt, detectLanguage } from 'oss-prompt-optimizer'`.
+Deep imports such as `lib/meta.js` fail with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
+The engine is imported, not mounted, so no second ✨ control or settings panel
+appears.
 
-```js
-import { buildOptimizePrompt, detectLanguage } from 'oss-prompt-optimizer'
-```
-
-`index.js` builds the meta-prompt with
-`buildOptimizePrompt(draft, 'auto', …, outputStyle, metaLanguage, diagnosis)`,
-sends the short user turn `"请严格按上述要求，只输出优化后的提示词。"` /
-`"Follow the instructions above and output only the optimized prompt."`,
-validates the answer with the engine's exported checks (`hasValidSections`,
-`hasSubstantialContent`, `REQUIRED_SECTIONS`), and streams it back over SSE:
-`meta`, then `delta`* and, on a retried attempt, a `reset` before that attempt's
-first delta, then `done` / `error`. That mirrors the upstream
-`PromptOptimizerService.optimize()` call shape — but the upstream service itself
-is **not** mounted, so this plugin owns its own route, validation loop,
-deadline, and SSE framing, and no second ✨ control or settings panel appears.
-
-The draft is `$`-escaped before it reaches `buildOptimizePrompt()`: the engine
-splices it in with a *string* replacement, so `$'`, `` $` `` and `$&` in a draft
-(regex, `sed`, shell) would otherwise delete text, duplicate the prompt prefix,
-or inject the placeholder itself.
-
-Those defaults match upstream: `outputLanguage: 'auto'` (no forced-language
-line, the rewrite follows the draft) and `outputStyle: 'plain'` (a heading-free
-prompt body, which is what the composer holds).
-
-> Deep imports such as `oss-prompt-optimizer/lib/meta.js` are blocked by the
-> package `exports` map (`ERR_PACKAGE_PATH_NOT_EXPORTED`). If a future release
-> removes the root re-exports, add an `exports` entry upstream or vendor
-> `lib/meta.js` + `lib/templates.js` into this package.
-
-## Files
+### Files
 
 | File | Role |
 | --- | --- |
-| `index.js` | Host half: `POST /prompt-optimizer/optimize` (SSE), owner guard, route resolution, validation + one retry, output-budget expansion, deadline, supersede/disconnect handling. |
-| `client.js` | Browser half: `conversation.input.right` control and `conversation.input.dock` panel. |
+| `index.js` | Host half: both endpoints, owner guard, route resolution, validation and one retry, output-budget expansion, deadline, supersede and disconnect handling. |
+| `client.js` | Browser half: `conversation.input.right` control, `conversation.input.dock` panel, `settings.general.item` row. |
 | `cordis.patch.yml` | Inserts the `prompt-optimizer` Host row. |
-| `locale/en.json`, `locale/zh.json` | Plugin Manager / Settings display metadata. |
+| `locale/*.json` | Plugin Manager / Settings display metadata. |
 | `icon.svg` | Original artwork. |
 
-## UI layout notes
+### UI layout notes
 
 `conversation.input.dock` renders entries with **no** width wrapper, so a dock
 entry that does not constrain itself becomes full-bleed. The panel adopts the
@@ -193,8 +214,41 @@ host's own dock geometry:
   top-only `border-radius` with no bottom border, so the panel merges into the
   composer card instead of floating above it.
 
-After a draft is replaced, **Undo** becomes the primary action and the applied
-note is an `aria-live` status region.
+After a draft is replaced, **Undo** becomes the primary action, the applied note
+is an `aria-live` status region, and closing the panel does not clear the undo
+backup.
+
+## Configuration
+
+Override the row in your profile's `cordis.patch.yml`:
+
+```yaml
+- id: prompt-optimizer
+  name: 'dsh-prompt-rewrite'
+  config:
+    outputStyle: plain      # plain | sections | role-task-goal
+    timeoutMs: 90000        # 100..600000 ms, covers every attempt
+```
+
+`outputStyle` is the profile default; an override saved in the style row wins
+for requests from that browser. `timeoutMs` bounds the whole call, including the
+validation retry and the one output-budget expansion.
+
+## Privacy and limits
+
+- The draft and the rewritten answer go to the configured model route, just
+  like a normal turn. Nothing else leaves the machine.
+- Rewriting consumes model tokens and may incur provider charges, even though it
+  is not counted as a conversation turn and is not written to the Session log.
+- Rewrites are suggestions: nothing is sent to the agent, and the draft changes
+  only when you press **Use**.
+- A failed or interrupted rewrite cannot be applied; the original draft stays
+  editable, and only a completed result enables **Use**.
+- Applying flattens `@file` reference chips into plain text; the panel says how
+  many references are affected before you apply.
+- Requires a compatible Harness build with `conversation.input.right`,
+  `conversation.input.dock`, `settings.general.item`, `connection.admit()`,
+  `ctx.llm`, and `ctx.sessions`.
 
 ## Troubleshooting
 
@@ -205,7 +259,7 @@ The panel names why a rewrite did not land. Every message is prefixed with
 | --- | --- |
 | This session is closed. Open a session and try again. | The Session stopped being live before the rewrite started. Reopen one and retry. |
 | No model is available for this session yet. Send a message first. | The Session has no recorded route: send one message, or set a default in Settings → Models. |
-| This draft is too long to rewrite. Shorten it and try again. | The draft exceeds 6 000 characters; the plugin never rewrites only a prefix. |
+| This draft is too long to rewrite. Shorten it and try again. | The draft exceeds 6,000 characters; the plugin never rewrites only a prefix. |
 | The model returned no text. | The provider answered with an empty completion. Retry, or pick another model. |
 | The rewrite stopped before it finished. | The stream ended without a terminal event (provider or proxy drop). Retry. |
 | The model hit the output limit before finishing. Try a shorter draft. | Both attempts ran out of budget. Retry with a shorter draft. |
@@ -223,19 +277,6 @@ codes it knows (401, 403, 405, 413, 415) to their own message and otherwise
 shows `HTTP <status>`. Free-form text, such as a provider's error message or a
 network failure, is shown after the prefix instead.
 
-Applying a rewrite replaces `@file` chips and quote blocks with their plain-text
-form; the panel says how many chips are affected before you apply. A rewrite
-that is slow or times out is bounded by `Config.timeoutMs` (default 90 s), which
-a profile can raise.
-
-### Publishing fails with `ENEEDAUTH`
-
-A maintainer error: npm refused to mint a publish token because no
-trusted-publishing entry matched the OIDC claim. The tag and version are intact,
-so repair the binding and re-run the workflow with `gh run rerun <run-id>`. See
-[RELEASING.md](RELEASING.md#troubleshooting) for the checklist — usually the
-binding still names the repository path from before a rename.
-
 ## Development
 
 ```sh
@@ -243,12 +284,13 @@ npm install
 npm test
 ```
 
-`npm test` runs the Client render tests (module format, slot registrations,
-dock geometry, state transitions, failure reasons, draft limits) and Host
-integration tests that stream a stubbed model call through the real route
-handler: per-style output contracts, the one-shot validation retry, the
-output-budget expansion, the `$`-escape and chrome stripping, the deadline, a
-closed tab, a superseded session, and the composer route override.
+`npm test` runs `node --test`: Client render tests (module identity, slot
+registrations, dock geometry, state transitions, style preference, failure
+reasons, draft limits, the reference warning, **Use** gating, locale key parity)
+and Host integration tests that stream a stubbed model call through the real
+route handler: per-style output contracts, the one-shot validation retry, the
+output-budget expansion, `$`-escape and chrome stripping, the deadline, a closed
+tab, a superseded session, owner checks, and the composer route override.
 
 ### Local profile install
 
@@ -263,16 +305,43 @@ creates the local `node_modules/oss-prompt-optimizer` the Host half imports.
 Harness packages used inside `oss-prompt-optimizer` (such as
 `@deepseek-ai/cordis`) resolve from the DSH installation at runtime.
 
-## Release
+### Release
 
 Releases are tag-driven: pushing `vX.Y.Z` runs
 `.github/workflows/release.yml`, which checks the tag against `package.json`,
 runs the tests, and publishes to npm with a provenance attestation. See
 [RELEASING.md](RELEASING.md) for the one-time trusted-publishing setup.
 
+#### Publishing fails with ENEEDAUTH
+
+A maintainer error: npm refused to mint a publish token because no
+trusted-publishing entry matched the OIDC claim. The tag and version are intact,
+so repair the binding and re-run the workflow with `gh run rerun <run-id>`. See
+[RELEASING.md](RELEASING.md#troubleshooting) for the checklist — usually the
+binding still names the repository path from before a rename.
+
+## Uninstall
+
+Remove the bundle and refresh the page:
+
+```sh
+dsh plugin --profile <profile> remove dsh-prompt-rewrite
+```
+
+Rewrites write nothing to the Session log, so there is nothing to clean up. A
+linked checkout stays on disk until you remove it.
+
+## Changelog
+
+See [CHANGELOG.md](https://github.com/Stijnus/dsh-prompt-rewrite/blob/main/CHANGELOG.md).
+
+## Contributing
+
+Issues and pull requests are welcome. For bug reports, include your Harness
+version, plugin version, the prompt style in use, and the panel message; omit
+drafts you do not want to share.
+
 ## License
 
 MIT. The imported rewrite engine is MIT-licensed by its author
 ([seven282/oss-prompt-optimizer](https://github.com/seven282/oss-prompt-optimizer)).
-
-Interrupted or failed rewrites cannot be applied. The original draft remains editable; only a completed result enables Use. Undo restores the draft captured when Use was clicked.
