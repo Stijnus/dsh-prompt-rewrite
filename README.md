@@ -199,7 +199,7 @@ note is an `aria-live` status region.
 ## Troubleshooting
 
 The panel names why a rewrite did not land. Every message is prefixed with
-**Optimization failed:**. The common ones, with what to do:
+**Optimization failed:**. The ones it can report, with what to do:
 
 | Message after `Optimization failed:` | Cause and fix |
 | --- | --- |
@@ -215,6 +215,7 @@ The panel names why a rewrite did not land. Every message is prefixed with
 | Only the Harness owner can rewrite prompts. | A non-owner peer called the route; rewrite from the owner's browser. |
 | The Harness rejected the request. | The request was malformed, oversized, or not a JSON POST. Reload the page and retry. |
 | The Harness sent a response this plugin cannot read. | A protocol mismatch (Host version drift). Reload the page; report it if it persists. |
+| This composer cannot replace the draft. | The composer exposes no draft-replacement action (a Harness/plugin version mismatch). Reload the page; report it if it persists. |
 | `HTTP <status>`, for example `HTTP 502` | The Host or a proxy failed before naming a reason. Check the Harness log. |
 
 When a failure arrives as a bare status with no JSON reason, the panel maps the
