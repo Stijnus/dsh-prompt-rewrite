@@ -71,7 +71,7 @@ produced it.
 > `dsh-prompt-optimizer`, but that is not this plugin’s npm package name. The
 > rewrite engine is [`oss-prompt-optimizer`](https://www.npmjs.com/package/oss-prompt-optimizer).
 
-[Install](#quick-start) · [Local walkthrough](#try-a-rewrite) · [Prompt styles](#prompt-style) · [Implementation](#where-the-rewrite-logic-lives)
+[Install](#quick-start) · [Local walkthrough](#try-a-rewrite) · [Prompt styles](#prompt-style) · [Troubleshooting](#troubleshooting) · [Implementation](#where-the-rewrite-logic-lives)
 
 ## Try a rewrite
 
@@ -192,6 +192,36 @@ host's own dock geometry:
 
 After a draft is replaced, **Undo** becomes the primary action and the applied
 note is an `aria-live` status region.
+
+## Troubleshooting
+
+The panel names why a rewrite did not land. The frequent ones:
+
+| Panel message | Cause and fix |
+| --- | --- |
+| This session is closed | The Session stopped being live before the rewrite started. Reopen one and retry. |
+| No model is available for this session yet | The Session has no recorded route: send one message, or set a default in Settings → Models. |
+| This draft is too long to rewrite | The draft exceeds 6 000 characters. Shorten it; the plugin never rewrites only a prefix. |
+| The model returned no text | The provider answered with an empty completion. Retry, or pick another model. |
+| The rewrite stopped before it finished | The stream ended without a terminal event (provider or proxy drop). Retry. |
+| The model hit the output limit | Both attempts ran out of budget. Retry with a shorter draft. |
+| A newer rewrite replaced this one | Another tab or window rewrote the same Session. |
+| This browser is not signed in | The browser lost its Harness session. Reload the page. |
+| Only the Harness owner can rewrite prompts | A non-owner peer called the route; rewrite from the owner's browser. |
+| The Harness rejected the request | A malformed or oversized request. Reload the page and retry. |
+
+Applying a rewrite replaces `@file` chips and quote blocks with their plain-text
+form; the panel says how many chips are affected before you apply. A rewrite
+that is slow or times out is bounded by `Config.timeoutMs` (default 90 s), which
+a profile can raise.
+
+### Publishing fails with `ENEEDAUTH`
+
+A maintainer error: npm refused to mint a publish token because no
+trusted-publishing entry matched the OIDC claim. The tag and version are intact,
+so repair the binding and re-run the workflow with `gh run rerun <run-id>`. See
+[RELEASING.md](RELEASING.md#troubleshooting) for the checklist — usually the
+binding still names the repository path from before a rename.
 
 ## Development
 
