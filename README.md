@@ -217,9 +217,10 @@ The panel names why a rewrite did not land. Every message is prefixed with
 | The Harness sent a response this plugin cannot read. | A protocol mismatch (Host version drift). Reload the page; report it if it persists. |
 | `HTTP <status>`, for example `HTTP 502` | The Host or a proxy failed before naming a reason. Check the Harness log. |
 
-When the response carries no reason at all, the panel shows that HTTP status
-instead; free-form text — a provider's error message or a network failure — is
-shown as-is there too.
+When a failure arrives as a bare status with no JSON reason, the panel maps the
+codes it knows (401, 403, 405, 413, 415) to their own message and otherwise
+shows `HTTP <status>`. Free-form text, such as a provider's error message or a
+network failure, is shown after the prefix instead.
 
 Applying a rewrite replaces `@file` chips and quote blocks with their plain-text
 form; the panel says how many chips are affected before you apply. A rewrite
