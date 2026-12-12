@@ -12,7 +12,7 @@
  */
 
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import test, { after, before } from 'node:test'
 import { EventEmitter } from 'node:events'
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -93,12 +93,65 @@ function eventsOf(response) {
     .map((frame) => JSON.parse(frame.slice(frame.indexOf('data:') + 5).trim()))
 }
 
-async function createHarness(config) {
-  const dir = await buildFixture()
+/** A plain answer that satisfies the plain-style contract. */
+const PLAIN_OUTPUT = 'You are a senior release manager. Summarize the changelog into dated sections, '
+  + 'keep the wording neutral, and list breaking changes first.'
+
+/** A four-section answer that satisfies the sections-style contract. */
+const SECTIONED_OUTPUT = [
+  '## Role',
+  'You are a senior release manager writing for external users.',
+  '',
+  '## Task',
+  'Summarize the changelog into dated release notes.',
+  '',
+  '## Context',
+  'The team ships weekly and publishes notes to the docs site.',
+  '',
+  '## Format',
+  'Markdown, one heading per release, breaking changes first.',
+].join('\n')
+
+/** A three-label answer that satisfies the role-task-goal contract. */
+const RTG_OUTPUT = [
+  'Role: senior release manager writing for external users',
+  'Task: summarize the changelog into dated release notes',
+  'Goal: publish notes that call out breaking changes first',
+].join('\n')
+
+/** Split text into two deltas so streaming is exercised without extra events. */
+function halves(text) {
+  const at = Math.floor(text.length / 2)
+  return [text.slice(0, at), text.slice(at)]
+}
+
+/** The answer a stub model gives for the style its meta-prompt asks for. */
+function contractOutput(system) {
+  if (system.includes('## Role')) return SECTIONED_OUTPUT
+  if (system.includes('Role:, Task:, Goal:')) return RTG_OUTPUT
+  return PLAIN_OUTPUT
+}
+
+/**
+ * @param config - profile config passed to apply.
+ * @param options - stub controls: `answers` (system, index) => text,
+ *   `finish` (system, index) => FinishReason kind, or a stream factory.
+ */
+/** One throwaway tree for the whole file: the copy is the slow part, not the import. */
+let fixture
+before(async () => {
+  fixture = await buildFixture()
+})
+after(() => fixture === undefined ? undefined : rm(fixture, { recursive: true, force: true }))
+
+async function createHarness(config, options = {}) {
+  const dir = fixture
   const module = await import(pathToFileURL(join(dir, 'plugin.mjs')).href)
   const calls = []
+  const prepares = []
   const handlers = new Map()
   let systemSeen = ''
+  let streamed = 0
 
   const ctx = {
     effect: (callback) => {
@@ -109,7 +162,7 @@ async function createHarness(config) {
     sessions: {
       get: (id) =>
         id === 'sess-live'
-          ? { requestHeader: () => ({ config: { provider: 'deepseek-account', model: 'deepseek-flash' } }) }
+          ? { requestHeader: () => ({ config: options.sessionRoute ?? { provider: 'deepseek-account', model: 'deepseek-flash' } }) }
           : undefined,
     },
     webServer: {
@@ -119,18 +172,26 @@ async function createHarness(config) {
       },
     },
     get: () => undefined,
+    logger: { warn() {} },
     llm: {
       prepareCall: async (args) => {
-        calls.push(args)
+        if (args.provider === 'gone') throw new Error('provider "gone" is not registered')
+        prepares.push(args)
         return {
-          config: { ...args, temperature: 0.3 },
-          stream: (options) => {
-            systemSeen = options.system
-            calls.push({ messages: options.messages, system: options.system })
+          config: { ...args },
+          stream: (streamOptions) => {
+            const index = streamed
+            streamed += 1
+            systemSeen = streamOptions.system
+            calls.push({ ...streamOptions })
+            if (options.stream !== undefined) return options.stream(streamOptions, index)
+            const text = options.answers !== undefined
+              ? options.answers(streamOptions.system, index)
+              : contractOutput(streamOptions.system)
+            const kind = options.finish !== undefined ? options.finish(streamOptions.system, index) : 'stop'
             return (async function* () {
-              yield { type: 'text-delta', text: 'You are a senior ' }
-              yield { type: 'text-delta', text: 'release manager.' }
-              yield { type: 'finish', reason: { kind: 'stop' } }
+              for (const part of halves(text)) yield { type: 'text-delta', text: part }
+              yield { type: 'finish', reason: { kind } }
             })()
           },
         }
@@ -144,6 +205,7 @@ async function createHarness(config) {
     dir,
     ctx,
     calls,
+    prepares,
     handlers,
     optimize: handlers.get(OPTIMIZE),
     defaults: handlers.get(DEFAULTS),
@@ -158,7 +220,6 @@ function optimizeOnce(h, body) {
 
 test('exposes the bundle identity, Config schema and both routes', async (t) => {
   const h = await createHarness()
-  t.after(() => rm(h.dir, { recursive: true, force: true }))
   assert.equal(h.module.name, 'prompt-optimizer')
   assert.ok(h.module.inject.includes('llm'))
   assert.equal(typeof h.module.Config, 'function', 'Config schema export missing')
@@ -168,7 +229,6 @@ test('exposes the bundle identity, Config schema and both routes', async (t) => 
 
 test('streams a rewritten prompt from a stub model', async (t) => {
   const h = await createHarness()
-  t.after(() => rm(h.dir, { recursive: true, force: true }))
 
   const draft = 'summarize this changelog into release notes'
   const response = await optimizeOnce(h, { sessionId: 'sess-live', draft })
@@ -182,28 +242,46 @@ test('streams a rewritten prompt from a stub model', async (t) => {
   assert.equal(events[0].model, 'deepseek-flash')
   assert.equal(events[0].language, 'en')
   assert.equal(events[0].outputStyle, 'plain')
-  assert.equal(events[3].text, 'You are a senior release manager.')
+  assert.equal(events[3].text, PLAIN_OUTPUT)
 
   assert.match(h.system(), new RegExp(draft.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
   assert.doesNotMatch(h.system(), /输出语言固定为/)
   assert.doesNotMatch(h.system(), /## Role/)
-  assert.equal(h.calls[0].maxTokens, 1600)
+  assert.equal(h.prepares[0].maxTokens, 1600)
+  // The rewrite is an auxiliary call: the engine's sampling temperature, a
+  // declared purpose, and the Session it was spent on.
+  assert.equal(h.calls[0].temperature, 0.2)
+  assert.equal(h.calls[0].purpose, 'prompt-rewrite')
+  assert.equal(h.calls[0].sessionId, 'sess-live')
   assert.equal(
-    h.calls[1].messages[0].content[0].text,
+    h.calls[0].messages[0].content[0].text,
     'Follow the instructions above and output only the optimized prompt.',
   )
 })
 
 test('detects a Chinese draft', async (t) => {
   const h = await createHarness()
-  t.after(() => rm(h.dir, { recursive: true, force: true }))
   const response = await optimizeOnce(h, { sessionId: 'sess-live', draft: '帮我写个请假条' })
   assert.equal(eventsOf(response)[0].language, 'zh')
 })
 
+test('a draft containing $ replacement patterns survives verbatim', async (t) => {
+  const h = await createHarness()
+  // The engine splices the draft in with String.replace, whose *string*
+  // replacement reads `$&`, `$'` and `` $` `` as patterns: without escaping, the
+  // first would inject the placeholder, the second would delete text, and the
+  // third would duplicate the whole prompt prefix into the instruction.
+  for (const draft of ['use $& in sed', "what does $' do in bash", 'what does $` do in bash']) {
+    const response = await optimizeOnce(h, { sessionId: 'sess-live', draft })
+    assert.equal(eventsOf(response)[0].type, 'meta')
+    const system = h.system()
+    assert.ok(system.includes(draft), `draft missing from the meta-prompt: ${draft}`)
+    assert.ok(!system.includes('{{原始指令}}'), `placeholder leaked into the instruction: ${draft}`)
+  }
+})
+
 test('sections style asks for the four headings', async (t) => {
   const h = await createHarness()
-  t.after(() => rm(h.dir, { recursive: true, force: true }))
   const response = await optimizeOnce(h, {
     sessionId: 'sess-live',
     draft: 'review the release notes',
@@ -216,7 +294,6 @@ test('sections style asks for the four headings', async (t) => {
 
 test('role-task-goal style asks for the three labeled lines', async (t) => {
   const h = await createHarness()
-  t.after(() => rm(h.dir, { recursive: true, force: true }))
   const response = await optimizeOnce(h, {
     sessionId: 'sess-live',
     draft: 'review the release notes',
@@ -229,7 +306,6 @@ test('role-task-goal style asks for the three labeled lines', async (t) => {
 
 test('an unknown style falls back to the profile default', async (t) => {
   const h = await createHarness()
-  t.after(() => rm(h.dir, { recursive: true, force: true }))
   const response = await optimizeOnce(h, {
     sessionId: 'sess-live',
     draft: 'review the release notes',
@@ -241,7 +317,6 @@ test('an unknown style falls back to the profile default', async (t) => {
 
 test('a Config default applies when the request omits the style', async (t) => {
   const h = await createHarness({ outputStyle: 'sections' })
-  t.after(() => rm(h.dir, { recursive: true, force: true }))
 
   const defaultsResponse = fakeResponse()
   await h.defaults(fakeRequest(undefined, 'GET'), defaultsResponse)
@@ -256,7 +331,6 @@ test('a Config default applies when the request omits the style', async (t) => {
 
 test('the defaults endpoint is owner-only', async (t) => {
   const h = await createHarness()
-  t.after(() => rm(h.dir, { recursive: true, force: true }))
   h.ctx.connection.admit = () => ({ peer: { principal: { kind: 'guest' } } })
   const response = fakeResponse()
   await h.defaults(fakeRequest(undefined, 'GET'), response)
@@ -265,14 +339,12 @@ test('the defaults endpoint is owner-only', async (t) => {
 
 test('rejects an empty draft', async (t) => {
   const h = await createHarness()
-  t.after(() => rm(h.dir, { recursive: true, force: true }))
   const response = await optimizeOnce(h, { sessionId: 'sess-live', draft: '   ' })
   assert.equal(response.status, 400)
 })
 
 test('reports a session that is no longer live', async (t) => {
   const h = await createHarness()
-  t.after(() => rm(h.dir, { recursive: true, force: true }))
   const response = await optimizeOnce(h, { sessionId: 'gone', draft: 'hello' })
   assert.equal(response.status, 200)
   assert.equal(JSON.parse(response.chunks.join('')).reason, 'session-not-live')
@@ -280,8 +352,158 @@ test('reports a session that is no longer live', async (t) => {
 
 test('rejects a non-owner caller', async (t) => {
   const h = await createHarness()
-  t.after(() => rm(h.dir, { recursive: true, force: true }))
   h.ctx.connection.admit = () => ({ peer: { principal: { kind: 'guest' } } })
   const response = await optimizeOnce(h, { sessionId: 'sess-live', draft: 'hello' })
   assert.equal(response.status, 403)
+})
+
+test('retries once with a diagnosis when the answer misses the contract', async (t) => {
+  const h = await createHarness(undefined, {
+    answers: (_system, index) => (index === 0 ? '## Role\nToo short.' : SECTIONED_OUTPUT),
+  })
+
+  const response = await optimizeOnce(h, {
+    sessionId: 'sess-live',
+    draft: 'review the release notes',
+    outputStyle: 'sections',
+  })
+  const events = eventsOf(response)
+  assert.deepEqual(events.map((event) => event.type), ['meta', 'delta', 'delta', 'reset', 'delta', 'delta', 'done'])
+  assert.equal(events.at(-1).text, SECTIONED_OUTPUT)
+  assert.equal(h.calls.length, 2, 'the defective answer must be retried exactly once')
+  assert.match(h.calls[1].system, /missing one or more required sections/i)
+})
+
+test('a truncated answer gets one larger output budget instead of being offered', async (t) => {
+  const h = await createHarness(undefined, {
+    finish: (_system, index) => (index === 0 ? 'max-tokens' : 'stop'),
+  })
+
+  const response = await optimizeOnce(h, { sessionId: 'sess-live', draft: 'review the release notes' })
+  const events = eventsOf(response)
+  assert.deepEqual(events.map((event) => event.type), ['meta', 'delta', 'delta', 'reset', 'delta', 'delta', 'done'])
+  assert.deepEqual(h.prepares.map((prepare) => prepare.maxTokens), [1600, 3200])
+})
+
+test('a rewrite that keeps truncating fails instead of returning a cut-off prompt', async (t) => {
+  const h = await createHarness(undefined, { finish: () => 'max-tokens' })
+
+  const response = await optimizeOnce(h, { sessionId: 'sess-live', draft: 'review the release notes' })
+  const events = eventsOf(response)
+  assert.equal(events.at(-1).type, 'error')
+  assert.equal(events.at(-1).reason, 'truncated')
+})
+
+test('a deadline reports a timeout instead of ending the stream silently', async (t) => {
+  const h = await createHarness({ timeoutMs: 100 }, {
+    stream: (options) => (async function* () {
+      await new Promise((_resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      })
+    })(),
+  })
+
+  const response = await optimizeOnce(h, { sessionId: 'sess-live', draft: 'review the release notes' })
+  const events = eventsOf(response)
+  assert.equal(events.at(-1).type, 'error')
+  assert.equal(events.at(-1).reason, 'timeout')
+})
+
+test('a closed tab ends the stream without a terminal event', async (t) => {
+  const gate = Promise.withResolvers()
+  const h = await createHarness(undefined, {
+    stream: () => (async function* () {
+      yield { type: 'text-delta', text: 'partial answer' }
+      await gate.promise
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+
+  const response = fakeResponse()
+  const settled = h.optimize(fakeRequest({ sessionId: 'sess-live', draft: 'review' }), response)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  response.emit('close')
+  gate.resolve()
+  await settled
+
+  assert.deepEqual(eventsOf(response).map((event) => event.type), ['meta', 'delta'])
+})
+
+test('a newer request for the same session supersedes the older one', async (t) => {
+  const h = await createHarness(undefined, {
+    stream: (options, index) => (async function* () {
+      if (index === 0) {
+        await new Promise((_resolve, reject) => {
+          options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+      }
+      for (const part of halves(PLAIN_OUTPUT)) yield { type: 'text-delta', text: part }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+
+  const first = fakeResponse()
+  const second = fakeResponse()
+  const body = { sessionId: 'sess-live', draft: 'review the release notes' }
+  const firstRun = h.optimize(fakeRequest(body), first)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const secondRun = h.optimize(fakeRequest(body), second)
+  await Promise.all([firstRun, secondRun])
+
+  assert.deepEqual(eventsOf(first).map((event) => event.type), ['meta', 'error'])
+  assert.equal(eventsOf(first).at(-1).reason, 'superseded')
+  assert.equal(eventsOf(second).at(-1).type, 'done')
+})
+
+test('the composer route wins when the adapter accepts it, and falls back when it does not', async (t) => {
+  const h = await createHarness()
+
+  const accepted = await optimizeOnce(h, {
+    sessionId: 'sess-live',
+    draft: 'review the release notes',
+    route: { provider: 'ollama', model: 'local-big' },
+  })
+  assert.equal(eventsOf(accepted)[0].provider, 'ollama')
+
+  const stale = await optimizeOnce(h, {
+    sessionId: 'sess-live',
+    draft: 'review the release notes',
+    route: { provider: 'gone', model: 'missing' },
+  })
+  assert.equal(eventsOf(stale)[0].provider, 'deepseek-account')
+})
+
+test('refuses an over-long draft instead of rewriting a prefix', async (t) => {
+  const h = await createHarness()
+  const response = await optimizeOnce(h, { sessionId: 'sess-live', draft: 'x'.repeat(6001) })
+  assert.equal(response.status, 400)
+  assert.equal(JSON.parse(response.chunks.join('')).reason, 'draft-too-long')
+})
+
+
+test('a session route its adapter cannot prepare reports the adapter message', async () => {
+  const h = await createHarness(undefined, { sessionRoute: { provider: 'gone', model: 'missing' } })
+  const response = await optimizeOnce(h, { sessionId: 'sess-live', draft: 'review the release notes' })
+  assert.equal(response.status, 200)
+  assert.match(JSON.parse(response.chunks.join('')).reason, /not registered/)
+})
+
+test('strips one wrapping code fence before offering the answer', async (t) => {
+  const h = await createHarness(undefined, { answers: () => '```markdown\n' + PLAIN_OUTPUT + '\n```' })
+  const response = await optimizeOnce(h, { sessionId: 'sess-live', draft: 'review the release notes' })
+  assert.equal(eventsOf(response).at(-1).text, PLAIN_OUTPUT)
+})
+
+test('strips a leading "here is the prompt" line', async (t) => {
+  const h = await createHarness(undefined, { answers: () => 'Here is the optimized prompt:\n\n' + PLAIN_OUTPUT })
+  const response = await optimizeOnce(h, { sessionId: 'sess-live', draft: 'review the release notes' })
+  assert.equal(eventsOf(response).at(-1).text, PLAIN_OUTPUT)
+})
+
+test('an empty answer fails as empty-output rather than a blank prompt', async (t) => {
+  const h = await createHarness(undefined, { answers: () => '   ' })
+  const response = await optimizeOnce(h, { sessionId: 'sess-live', draft: 'review the release notes' })
+  const last = eventsOf(response).at(-1)
+  assert.equal(last.type, 'error')
+  assert.equal(last.reason, 'empty-output')
 })

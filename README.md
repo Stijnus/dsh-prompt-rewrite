@@ -14,10 +14,14 @@ It adds a ✨ **Optimize prompt** control next to the composer send button.
 Clicking it rewrites the current draft into a structured prompt and streams the
 result into a panel above the composer, with **Use**, **Undo**, **Copy**, and
 **Close**. Nothing is sent to the agent; the draft is only replaced when you
-click **Use**.
+click **Use**, and **Use** waits while a message is being sent. Reference chips
+(`@file`) and quote blocks in the draft become plain text when a rewrite is
+applied; the panel says how many chips are affected.
 
-It runs on the model the session is already routed to (the same route the next
-turn would use), and it never writes to the Session log.
+It runs on the model the composer is set to use: the panel shows which model and
+style actually answered. When that model is no longer mounted, the rewrite falls
+back to the session's last route and then to the profile default. It never writes
+to the Session log.
 
 ### Prompt style
 
@@ -30,19 +34,38 @@ Prompt style**:
 | `sections` | `## Role` / `## Task` / `## Context` / `## Format` headings. |
 | `role-task-goal` | `Role:` / `Task:` / `Goal:` labeled lines. |
 
-The row stores a per-browser override. A profile can set the default for
-everyone through the plugin's `Config`:
+The row stores a per-browser override and always offers **Profile default**,
+which clears it again. A profile can set the default for everyone through the
+plugin's `Config`:
 
 ```yaml
 - id: prompt-optimizer
   name: 'dsh-prompt-rewrite'
   config:
     outputStyle: sections
+    timeoutMs: 120000
 ```
 
-Until the row is changed, it shows that profile default; an override in the row
+Until the row is changed it follows that profile default; an override in the row
 wins for requests from that browser. The result panel names the style that
 produced it.
+
+### What the rewrite guarantees
+
+- **Contract-checked output.** The answer is validated as plain / sectioned /
+  role-task-goal: a missing heading, a too-thin body, or an output that ignored
+  the requested shape is retried once with that defect as the engine's
+  diagnosis. An answer that still misses is shown rather than hidden.
+- **No cut-off prompt.** Hitting the output limit first earns one larger budget;
+  if it still runs out the rewrite fails with `truncated` instead of offering a
+  half-written prompt for **Use**.
+- **No silent truncation.** Drafts over 6 000 characters are refused with a
+  message, never rewritten from a prefix.
+- **Chrome stripped.** One wrapping code fence and a leading "Here is the
+  optimized prompt:" line are removed before the panel shows the answer.
+- **Bounded.** One deadline (90 s by default, `timeoutMs` in `Config`) covers
+  every attempt; a second rewrite of the same session supersedes the first; a
+  closed tab aborts the model call.
 
 > **Package name:** install `dsh-prompt-rewrite`. The GitHub repository is named
 > `dsh-prompt-optimizer`, but that is not this plugin’s npm package name. The
@@ -77,7 +100,11 @@ dsh plugin --profile web add dsh-prompt-rewrite
 Then restart the Harness (or refresh the page for the Client half). The plugin
 appears in Settings → Plugins as **Prompt Rewrite**.
 
-Compatibility: DSH `>=0.2.1-rc.3 <0.3.0-0`, Node `>=20`.
+Desktop: install it from **Settings → Plugin Market** instead; the command above
+writes the `web` profile.
+
+Compatibility: DSH `>=0.2.1-rc.3 <0.3.0-0`, Node `>=22` (the rewrite engine's
+own floor).
 
 ## Market
 
@@ -118,12 +145,19 @@ import { buildOptimizePrompt, detectLanguage } from 'oss-prompt-optimizer'
 ```
 
 `index.js` builds the meta-prompt with
-`buildOptimizePrompt(draft, 'auto', …, 'plain', metaLanguage)`, sends the short
-user turn `"只输出优化后的提示词。"` / `"Output only the optimized prompt."`, and
-streams the answer back over SSE. That mirrors the upstream
+`buildOptimizePrompt(draft, 'auto', …, outputStyle, metaLanguage, diagnosis)`,
+sends the short user turn `"只输出优化后的提示词。"` / `"Output only the optimized prompt."`,
+validates the answer with the engine's exported checks (`hasValidSections`,
+`hasSubstantialContent`, `REQUIRED_SECTIONS`), and streams it back over SSE
+(`meta` → `reset`? → `delta`* → `done` / `error`). That mirrors the upstream
 `PromptOptimizerService.optimize()` call shape — but the upstream service itself
-is **not** mounted, so this plugin owns its own route, timeout, and SSE framing,
-and no second ✨ control or settings panel appears.
+is **not** mounted, so this plugin owns its own route, validation loop, deadline,
+and SSE framing, and no second ✨ control or settings panel appears.
+
+The draft is `$`-escaped before it reaches `buildOptimizePrompt()`: the engine
+splices it in with a *string* replacement, so `$'`, `` $` `` and `$&` in a draft
+(regex, `sed`, shell) would otherwise delete text, duplicate the prompt prefix,
+or inject the placeholder itself.
 
 Those defaults match upstream: `outputLanguage: 'auto'` (no forced-language
 line, the rewrite follows the draft) and `outputStyle: 'plain'` (a heading-free
@@ -138,7 +172,7 @@ prompt body, which is what the composer holds).
 
 | File | Role |
 | --- | --- |
-| `index.js` | Host half: `POST /prompt-optimizer/optimize` (SSE), owner guard, route resolution, timeout, disconnect handling. |
+| `index.js` | Host half: `POST /prompt-optimizer/optimize` (SSE), owner guard, route resolution, validation + one retry, output-budget expansion, deadline, supersede/disconnect handling. |
 | `client.js` | Browser half: `conversation.input.right` control and `conversation.input.dock` panel. |
 | `cordis.patch.yml` | Inserts the `prompt-optimizer` Host row. |
 | `locale/en.json`, `locale/zh.json` | Plugin Manager / Settings display metadata. |
@@ -167,8 +201,11 @@ npm test
 ```
 
 `npm test` runs the Client render tests (module format, slot registrations,
-dock geometry, state transitions) and a Host integration test that streams a
-stubbed model call through the real route handler.
+dock geometry, state transitions, failure reasons, draft limits) and Host
+integration tests that stream a stubbed model call through the real route
+handler: per-style output contracts, the one-shot validation retry, the
+output-budget expansion, the deadline, a closed tab, a superseded session, and
+the composer route override.
 
 ### Local profile install
 

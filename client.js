@@ -6,9 +6,11 @@
  * - `conversation.input.dock`  — a non-modal panel streaming the rewrite, with
  *   Use / Undo / Copy / Close.
  *
- * The rewrite itself is the Host half's job: this module only sends the draft to
- * `POST /prompt-optimizer/optimize` and renders the SSE answer. Nothing is sent
- * to the agent, and replacing the draft is always an explicit click.
+ * The rewrite itself is the Host half's job: this module sends the draft (and
+ * the composer's pending model) to `POST /prompt-optimizer/optimize`, renders
+ * the SSE answer, and clears the stream on the `reset` a validation retry
+ * sends. Nothing is sent to the agent, and replacing the draft is always an
+ * explicit click.
  */
 
 window.__ModuleLoader__.load({
@@ -16,9 +18,11 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useState, useEffect, useSyncExternalStore } = React
+    const { useState, useEffect, useRef, useSyncExternalStore } = React
 
-    const NS = 'prompt-optimizer'
+    // Its own namespace: the upstream engine's client uses 'prompt-optimizer'
+    // and 'prompt-optimizer-client', and duplicate registration throws.
+    const NS = 'dsh-prompt-rewrite'
     const ENDPOINT = '/prompt-optimizer/optimize'
     const DEFAULTS_ENDPOINT = '/prompt-optimizer/defaults'
     const MAX_DRAFT_CHARS = 6000
@@ -35,6 +39,13 @@ window.__ModuleLoader__.load({
       sections: 'styleSectionsShort',
       'role-task-goal': 'styleRoleTaskGoalShort',
     }
+    const STYLE_LABEL_KEYS = {
+      plain: 'stylePlain',
+      sections: 'styleSections',
+      'role-task-goal': 'styleRoleTaskGoal',
+    }
+    /** The settings row's hint id, referenced by the select's aria-describedby. */
+    const STYLE_HINT_ID = 'dsh-prompt-rewrite-style-description'
 
     const DICTIONARIES = {
       en: {
@@ -52,11 +63,31 @@ window.__ModuleLoader__.load({
         panelEmpty: 'No result yet.',
         panelApplied: 'Draft replaced. Undo restores the original text.',
         panelError: 'Optimization failed: {reason}',
+        reasonUnauthorized: 'This browser is not signed in to the Harness. Reload the page and try again.',
+        reasonForbidden: 'Only the Harness owner can rewrite prompts.',
+        reasonSessionNotLive: 'This session is closed. Open a session and try again.',
+        reasonNoRoute: 'No model is available for this session yet. Send a message first.',
+        reasonNoDraft: 'Type a draft first.',
+        reasonEmptyOutput: 'The model returned no text.',
+        reasonUnfinished: 'The rewrite stopped before it finished.',
+        reasonFailed: 'The model call failed.',
+        reasonBadRequest: 'The Harness rejected the request.',
+        reasonUnreadable: 'The Harness sent a response this plugin cannot read.',
+        reasonTruncated: 'The model hit the output limit before finishing. Try a shorter draft.',
+        reasonSuperseded: 'A newer rewrite replaced this one.',
+        reasonDraftTooLong: 'This draft is too long to rewrite. Shorten it and try again.',
+        reasonNoEditor: 'This composer cannot replace the draft.',
+        announceReady: 'Rewrite ready. Use applies it to the draft.',
+        panelReferences: '{count} reference(s) in this draft become plain text when applied.',
+        panelBusy: 'Wait for the current message to finish sending.',
+        panelCopyFailed: 'Copy failed',
         starSuite: 'Star the suite',
         starSuiteTitle: 'Star the Stijnus DSH plugin suite on GitHub',
         styleRowTitle: 'Prompt style',
         styleRowDescription:
           'Shape the rewritten prompt is written in. Plain keeps one continuous prompt; Sections uses Role / Task / Context / Format headings; Role-Task-Goal uses three labeled lines.',
+        styleRowDefault: 'Profile default ({style})',
+        styleRowUnavailable: 'The profile default could not be read; this browser keeps whichever style is chosen here.',
         stylePlain: 'Plain prompt',
         styleSections: 'Sections (Role / Task / Context / Format)',
         styleRoleTaskGoal: 'Role / Task / Goal',
@@ -79,11 +110,31 @@ window.__ModuleLoader__.load({
         panelEmpty: '还没有结果。',
         panelApplied: '已替换草稿，点击撤销可恢复原文。',
         panelError: '优化失败：{reason}',
+        reasonUnauthorized: '当前浏览器未登录 Harness，请刷新页面后重试。',
+        reasonForbidden: '只有 Harness 所有者可以改写提示词。',
+        reasonSessionNotLive: '该会话已关闭，请打开一个会话后重试。',
+        reasonNoRoute: '该会话还没有可用模型，请先发送一条消息。',
+        reasonNoDraft: '请先输入草稿。',
+        reasonEmptyOutput: '模型没有返回任何内容。',
+        reasonUnfinished: '改写尚未完成就中断了。',
+        reasonFailed: '模型调用失败。',
+        reasonBadRequest: 'Harness 拒绝了该请求。',
+        reasonUnreadable: 'Harness 返回了本插件无法识别的响应。',
+        reasonTruncated: '模型在完成前达到了输出上限，请缩短草稿后重试。',
+        reasonSuperseded: '已有更新的改写取代了本次改写。',
+        reasonDraftTooLong: '草稿过长，无法改写。请缩短后重试。',
+        reasonNoEditor: '当前输入框无法替换草稿。',
+        announceReady: '改写完成，点击「使用」可替换草稿。',
+        panelReferences: '应用后有 {count} 个引用会变成纯文本。',
+        panelBusy: '请等待当前消息发送完成。',
+        panelCopyFailed: '复制失败',
         starSuite: '为插件套件点星',
         starSuiteTitle: '在 GitHub 上为 Stijnus 的 DSH 插件套件点星',
         styleRowTitle: '提示词形态',
         styleRowDescription:
           '控制改写后提示词的排版。纯文本：一整段连续提示词；分段：使用「角色 / 任务 / 背景 / 格式」小节标题；角色·任务·目标：三行标签式。',
+        styleRowDefault: '配置文件默认（{style}）',
+        styleRowUnavailable: '未能读取配置文件默认值；此处选择的形态仅保存在当前浏览器。',
         stylePlain: '纯文本',
         styleSections: '分段（角色 / 任务 / 背景 / 格式）',
         styleRoleTaskGoal: '角色 / 任务 / 目标',
@@ -91,6 +142,84 @@ window.__ModuleLoader__.load({
         styleSectionsShort: '分段',
         styleRoleTaskGoalShort: '角色·任务·目标',
       },
+    }
+
+    /** Drop the browser override so the profile default applies again. */
+    function clearStoredStyle() {
+      try {
+        window.localStorage?.removeItem(STYLE_KEY)
+      } catch {
+        // A blocked storage context keeps the stored value; the row still works.
+      }
+    }
+
+    // ---- failure reporting -----------------------------------------------------
+
+    /**
+     * Host reasons this plugin knows how to explain. The endpoint answers
+     * pre-flight failures with JSON (`{reason}`) under a 4xx status, or under
+     * 200 when the session disappeared between the click and the read; a
+     * provider failure carries its own free text instead of one of these codes.
+     */
+    const REASON_KEYS = {
+      unauthorized: 'reasonUnauthorized',
+      forbidden: 'reasonForbidden',
+      'session-not-live': 'reasonSessionNotLive',
+      'no-route': 'reasonNoRoute',
+      'no-draft': 'reasonNoDraft',
+      'empty-output': 'reasonEmptyOutput',
+      unfinished: 'reasonUnfinished',
+      failed: 'reasonFailed',
+      truncated: 'reasonTruncated',
+      superseded: 'reasonSuperseded',
+      'draft-too-long': 'reasonDraftTooLong',
+      'no-editor': 'reasonNoEditor',
+      'invalid-body': 'reasonBadRequest',
+      'missing-session': 'reasonBadRequest',
+      'unsupported-media-type': 'reasonBadRequest',
+      'method-not-allowed': 'reasonBadRequest',
+      'invalid-response': 'reasonUnreadable',
+    }
+
+    /**
+     * Reasons for the bare HTTP statuses a proxy or an admission layer can
+     * return without a JSON body.
+     */
+    const STATUS_REASONS = {
+      401: 'unauthorized',
+      403: 'forbidden',
+      405: 'method-not-allowed',
+      413: 'draft-too-long',
+      415: 'unsupported-media-type',
+    }
+
+    /** Localized text for one failure; unrecognised text passes through trimmed. */
+    function describeReason(t, reason) {
+      const code = typeof reason === 'string' ? reason : ''
+      // Own-key lookup: a provider message could be any string, including one
+      // that names an Object.prototype member.
+      if (Object.hasOwn(REASON_KEYS, code)) return t(REASON_KEYS[code])
+      const text = code.trim()
+      return text === '' ? t('reasonUnfinished') : shortMessage(text)
+    }
+
+    /** Read the bounded `reason` of a JSON failure body, or null when there is none. */
+    async function readFailureReason(response) {
+      let text
+      try {
+        text = (await response.text()).slice(0, 4096)
+      } catch {
+        return null
+      }
+      if (text.trim() === '') return null
+      try {
+        const value = JSON.parse(text)
+        return value !== null && typeof value === 'object' && typeof value.reason === 'string' && value.reason !== ''
+          ? value.reason
+          : null
+      } catch {
+        return null
+      }
     }
 
     // ---- style preference ------------------------------------------------------
@@ -145,12 +274,17 @@ window.__ModuleLoader__.load({
       return snapshot
     }
 
+    /**
+     * Dismiss the panel and stop the running rewrite. The applied backup stays
+     * in the store: closing the panel must never be the step that makes the
+     * pre-rewrite draft unrecoverable, and the next rewrite resets it anyway.
+     */
     function close() {
       if (inflight !== null) {
         inflight.abort()
         inflight = null
       }
-      setState({ open: false, status: 'idle', live: '', error: '', backup: null })
+      setState({ open: false, status: 'idle', live: '', error: '' })
     }
 
     /** Read one SSE response, calling `onEvent` for each decoded event. */
@@ -178,8 +312,13 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** Ask the Host to rewrite `draft` and stream the answer into the store. */
-    async function optimize(sessionId, draft) {
+    /**
+     * Ask the Host to rewrite `draft` and stream the answer into the store.
+     * @param sessionId - the Session whose composer holds the draft.
+     * @param draft - the exact draft; over-long drafts are refused, never cut.
+     * @param route - the composer's pending model, when the projection has one.
+     */
+    async function optimize(sessionId, draft, route) {
       if (inflight !== null) inflight.abort()
       const local = new AbortController()
       inflight = local
@@ -195,20 +334,49 @@ window.__ModuleLoader__.load({
         outputStyle: '',
         backup: null,
       })
+      // Refuse rather than rewrite a prefix: the answer would replace a draft
+      // whose tail the model never saw.
+      if (draft.length > MAX_DRAFT_CHARS) {
+        setState({ status: 'error', error: 'draft-too-long' })
+        if (inflight === local) inflight = null
+        return
+      }
       try {
         const response = await fetch(ENDPOINT, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             sessionId,
-            draft: draft.slice(0, MAX_DRAFT_CHARS),
+            draft,
             // Omitted when unset so the Host applies its profile Config default.
             outputStyle: readStoredStyle() || undefined,
+            // The composer's pending selection; the Host validates it and falls
+            // back to the Session route when the model is no longer mounted.
+            ...route === undefined ? {} : { route },
           }),
           signal: local.signal,
         })
         if (local.signal.aborted || inflight !== local) return
-        if (!response.ok || response.body === null) {
+        // The endpoint answers in two shapes: a streaming rewrite, and a JSON
+        // `{reason}` for every failure it can name before the first token — a
+        // 4xx for admission/validation, or 200 when the session stopped being
+        // live between the click and the read. Reading only `response.ok` would
+        // report all of them as an empty stream.
+        const contentType = String(response.headers.get('content-type') ?? '').toLowerCase()
+        if (!contentType.startsWith('text/event-stream')) {
+          // Not a stream, so the body is readable exactly once: a JSON `{reason}`
+          // is the Host naming the failure, anything else is a protocol error.
+          const reason = await readFailureReason(response)
+          if (local.signal.aborted || inflight !== local) return
+          setState({
+            status: 'error',
+            error: reason ?? (response.ok
+              ? 'invalid-response'
+              : STATUS_REASONS[response.status] ?? `HTTP ${response.status}`),
+          })
+          return
+        }
+        if (response.body === null) {
           setState({ status: 'error', error: `HTTP ${response.status}` })
           return
         }
@@ -226,6 +394,11 @@ window.__ModuleLoader__.load({
           } else if (event.type === 'delta') {
             text += typeof event.text === 'string' ? event.text : ''
             setState({ live: text })
+          } else if (event.type === 'reset') {
+            // A retried attempt starts over; the previous draft of the answer
+            // is not part of the result.
+            text = ''
+            setState({ live: '' })
           } else if (event.type === 'done') {
             settled = true
             text = typeof event.text === 'string' && event.text !== '' ? event.text : text
@@ -268,32 +441,26 @@ window.__ModuleLoader__.load({
       }),
     )
 
-    function buttonStyle(busy) {
-      return {
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 6,
-        height: 28,
-        padding: '0 10px',
-        borderRadius: 999,
-        border: '1px solid var(--dsw-alias-border-l1)',
-        background: busy ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
-        color: 'var(--dsw-alias-label-secondary)',
-        font: 'inherit',
-        fontSize: 12,
-        lineHeight: 1,
-        cursor: busy ? 'progress' : 'pointer',
-        whiteSpace: 'nowrap',
-      }
-    }
+    /**
+     * Set when the trigger was activated from the keyboard, so the panel that
+     * opens can take focus instead of leaving it on the composer.
+     */
+    let focusOnOpen = false
 
     function createOptimizeButton(t) {
       return function OptimizeButton(props) {
         const state = useSyncExternalStore(subscribe, getSnapshot)
         const draft = props.useInput((value) => (value === undefined ? '' : value.draft || ''))
+        // Part of the session standard kit; read through the optional face so a
+        // kit without it degrades to the Host's own route instead of throwing.
+        const readProjection = props.useProjection ?? (() => undefined)
+        const pending = readProjection('modelSelection')?.next ?? undefined
         const busy = state.status === 'loading' && state.sessionId === props.sessionId
         const disabled = busy || draft.trim() === ''
         const label = busy ? t('actionOptimizing') : t('actionOptimize')
+        const route = pending === undefined
+          ? undefined
+          : { provider: pending.provider, model: pending.model }
         return h(
           'button',
           {
@@ -303,24 +470,16 @@ window.__ModuleLoader__.load({
             title: label,
             'aria-busy': busy ? 'true' : undefined,
             disabled,
-            style: { ...buttonStyle(busy), opacity: disabled ? 0.5 : 1 },
-            onClick: () => {
+            onClick: (event) => {
               if (disabled) return
-              void optimize(props.sessionId, draft)
+              // A keyboard activation reports no click count; a mouse click has
+              // one. Only the former moves focus into the panel it opened.
+              if (event?.detail === 0) focusOnOpen = true
+              void optimize(props.sessionId, draft, route)
             },
           },
           busy
-            ? h('span', {
-                'aria-hidden': true,
-                style: {
-                  width: 12,
-                  height: 12,
-                  borderRadius: '50%',
-                  border: '2px solid var(--dsw-alias-border-l2)',
-                  borderTopColor: 'var(--dsw-alias-brand-primary)',
-                  display: 'inline-block',
-                },
-              })
+            ? h('span', { className: 'dsh-prompt-rewrite-spin', 'aria-hidden': true })
             : SPARKLE,
           h('span', null, label),
         )
@@ -350,8 +509,9 @@ window.__ModuleLoader__.load({
       padding: '10px 14px 12px',
       border: '0.5px solid var(--dsw-alias-border-l1)',
       borderBottom: 'none',
-      borderRadius: 'var(--dsw-radius-lg, 12px) var(--dsw-radius-lg, 12px) 0 0',
+      borderRadius: 'var(--dsw-radius-lg, 16px) var(--dsw-radius-lg, 16px) 0 0',
       background: 'var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1))',
+      backdropFilter: 'var(--dsw-menu-backdrop-filter, none)',
       color: 'var(--dsw-alias-label-primary)',
       fontSize: 13,
       overflow: 'hidden',
@@ -381,6 +541,19 @@ window.__ModuleLoader__.load({
       fontSize: 12,
     }
     const hintStyle = { color: 'var(--dsw-alias-label-secondary)', fontSize: 12 }
+
+    /** Announced to screen readers without occupying layout. */
+    const visuallyHidden = {
+      position: 'absolute',
+      width: 1,
+      height: 1,
+      margin: -1,
+      padding: 0,
+      overflow: 'hidden',
+      clip: 'rect(0 0 0 0)',
+      whiteSpace: 'nowrap',
+      border: 0,
+    }
 
     function actionStyle(primary) {
       return {
@@ -432,18 +605,26 @@ window.__ModuleLoader__.load({
      */
     function createStyleSetting(t) {
       return function StyleSetting() {
-        const [style, setStyle] = useState(() => readStoredStyle() || 'plain')
+        const [stored, setStored] = useState(() => readStoredStyle())
+        const [profileStyle, setProfileStyle] = useState('plain')
+        const [profileRead, setProfileRead] = useState('loading')
 
         useEffect(() => {
-          if (readStoredStyle() !== '') return undefined
           let cancelled = false
           fetch(DEFAULTS_ENDPOINT)
             .then((response) => (response.ok ? response.json() : null))
             .then((data) => {
-              if (cancelled || data === null) return
-              if (STYLES.includes(data.outputStyle) && readStoredStyle() === '') setStyle(data.outputStyle)
+              if (cancelled) return
+              if (data !== null && STYLES.includes(data.outputStyle)) {
+                setProfileStyle(data.outputStyle)
+                setProfileRead('ready')
+              } else {
+                setProfileRead('failed')
+              }
             })
-            .catch(() => {})
+            .catch(() => {
+              if (!cancelled) setProfileRead('failed')
+            })
           return () => {
             cancelled = true
           }
@@ -451,10 +632,18 @@ window.__ModuleLoader__.load({
 
         const onChange = (event) => {
           const value = event.target.value
+          if (value === '') {
+            clearStoredStyle()
+            setStored('')
+            return
+          }
           if (!STYLES.includes(value)) return
           storeStyle(value)
-          setStyle(value)
+          setStored(value)
         }
+
+        const profileLabel = t('styleRowDefault', { style: t(STYLE_LABEL_KEYS[profileStyle]) })
+        const unavailable = profileRead === 'failed'
 
         return h(
           'div',
@@ -463,16 +652,22 @@ window.__ModuleLoader__.load({
             'div',
             { style: settingLabelStyle },
             h('div', { style: settingTitleStyle }, t('styleRowTitle')),
-            h('div', { style: settingHintStyle }, t('styleRowDescription')),
+            h(
+              'div',
+              { id: STYLE_HINT_ID, style: settingHintStyle },
+              unavailable ? `${t('styleRowDescription')} ${t('styleRowUnavailable')}` : t('styleRowDescription'),
+            ),
           ),
           h(
             'select',
             {
               style: settingSelectStyle,
-              value: style,
+              value: stored,
               'aria-label': t('styleRowTitle'),
+              'aria-describedby': STYLE_HINT_ID,
               onChange,
             },
+            h('option', { value: '' }, profileLabel),
             h('option', { value: 'plain' }, t('stylePlain')),
             h('option', { value: 'sections' }, t('styleSections')),
             h('option', { value: 'role-task-goal' }, t('styleRoleTaskGoal')),
@@ -485,60 +680,109 @@ window.__ModuleLoader__.load({
       return function OptimizerResultDock(props) {
         const state = useSyncExternalStore(subscribe, getSnapshot)
         const draft = props.useInput((value) => (value === undefined ? '' : value.draft || ''))
-        const [copied, setCopied] = useState(false)
+        const phase = props.useInput((value) => (value === undefined ? 'plain' : value.phase ?? 'plain'))
+        const references = props.useInput((value) => (value === undefined || !Array.isArray(value.occurrences)
+          ? 0
+          : value.occurrences.length))
+        const [copyState, setCopyState] = useState('idle')
+        const panelRef = useRef(null)
+        const bodyRef = useRef(null)
+        /** Follow the stream unless the reader scrolled up to read. */
+        const followRef = useRef(true)
         const owns = state.open && state.sessionId === props.sessionId
         const actions = props.inputActions
+        // Derived before the effects below, which depend on it.
+        const text = state.result || state.live
 
         useEffect(() => {
-          if (!copied) return undefined
-          const timer = setTimeout(() => setCopied(false), 1500)
+          if (copyState === 'idle') return undefined
+          const timer = setTimeout(() => setCopyState('idle'), 1500)
           return () => clearTimeout(timer)
-        }, [copied])
+        }, [copyState])
+
+        useEffect(() => {
+          if (text === '') {
+            followRef.current = true
+            return
+          }
+          if (!followRef.current) return
+          const node = bodyRef.current
+          if (node !== null) node.scrollTop = node.scrollHeight
+        }, [text])
+
+        useEffect(() => {
+          if (!owns || !focusOnOpen) return undefined
+          focusOnOpen = false
+          const node = panelRef.current
+          node?.focus?.()
+          return undefined
+        }, [owns])
 
         useEffect(() => {
           if (!owns) return undefined
           const onKey = (event) => {
-            if (event.key !== 'Escape') return
+            if (event.key !== 'Escape' || event.defaultPrevented === true) return
             if (state.status === 'loading') return
+            // Closing an applied panel ends the undo window, and every popover
+            // in the app also listens for Escape on document. Once a draft has
+            // been replaced, only an Escape raised inside the panel may close it.
+            if (state.backup !== null) {
+              const node = panelRef.current
+              if (node === null || node === undefined) return
+              if (node.contains(document.activeElement) !== true) return
+            }
+            event.stopPropagation()
             close()
           }
           document.addEventListener('keydown', onKey)
           return () => document.removeEventListener('keydown', onKey)
-        }, [owns, state.status])
+        }, [owns, state.status, state.backup])
 
         // The dock belongs to the session it was opened in.
         if (!owns) return null
 
-        const text = state.result || state.live
         const reasoning = state.status === 'loading' && text === ''
         const modelLabel = [state.provider, state.model].filter(Boolean).join(' / ')
         const styleLabel =
           state.outputStyle !== '' ? t(STYLE_SHORT_KEYS[state.outputStyle] ?? 'stylePlainShort') : ''
         const badgeText = [modelLabel, styleLabel].filter(Boolean).join(' · ')
 
+        /**
+         * Replace the whole draft. `setDraft` is the only correct primitive: the
+         * `insertText` fallback would splice the answer in at the caret, and it
+         * reports a refusal this panel would otherwise announce as success.
+         */
         const writeDraft = (next) => {
           if (actions === undefined || actions === null) return false
-          if (typeof actions.setDraft === 'function') {
-            actions.setDraft(next)
-            return true
-          }
-          if (typeof actions.insertText === 'function') {
-            const capture = typeof actions.captureInsertion === 'function' ? actions.captureInsertion() : undefined
-            actions.insertText(next, capture)
-            return true
-          }
-          return false
+          if (typeof actions.setDraft !== 'function') return false
+          actions.setDraft(next)
+          return true
         }
 
+        /**
+         * Use is only safe while the composer accepts an edit: during
+         * adjudication/submission the editor is read-only, and the draft that
+         * would be captured as the undo backup is mid-send.
+         */
+        const editable = phase === 'plain'
+        const applied = state.backup !== null
+        const canApply = editable && text.trim() !== '' && state.status === 'done' && !applied
+
         const onUse = () => {
-          if (state.status !== 'done' || text.trim() === '' || state.backup !== null) return
-          if (!writeDraft(text.trim())) return
+          if (!canApply) return
+          if (!writeDraft(text.trim())) {
+            setState({ status: 'error', error: 'no-editor' })
+            return
+          }
           setState({ backup: draft })
         }
 
         const onUndo = () => {
-          if (state.backup === null) return
-          writeDraft(state.backup)
+          if (state.backup === null || !editable) return
+          if (!writeDraft(state.backup)) {
+            setState({ status: 'error', error: 'no-editor' })
+            return
+          }
           setState({ backup: null })
         }
 
@@ -546,21 +790,31 @@ window.__ModuleLoader__.load({
           if (text.trim() === '') return
           try {
             await navigator.clipboard.writeText(text.trim())
-            setCopied(true)
+            setCopyState('copied')
           } catch {
-            setCopied(false)
+            setCopyState('failed')
           }
         }
 
-        const applied = state.backup !== null
-        const canApply = text.trim() !== '' && state.status === 'done' && !applied
+        const copyLabel = copyState === 'copied'
+          ? t('panelCopied')
+          : copyState === 'failed' ? t('panelCopyFailed') : t('panelCopy')
+        const useTitle = editable ? undefined : t('panelBusy')
 
         return h(
           'div',
           { style: dockStyle },
           h(
             'div',
-            { style: panelStyle, role: 'region', 'aria-label': t('panelRegion') },
+            {
+              ref: panelRef,
+              // Focusable so a keyboard-activated open can move focus here; not
+              // in the tab order, because the panel is not a destination.
+              tabIndex: -1,
+              style: panelStyle,
+              role: 'region',
+              'aria-label': t('panelRegion'),
+            },
             h(
               'div',
               { style: headerStyle },
@@ -573,12 +827,35 @@ window.__ModuleLoader__.load({
               ? h(
                   'div',
                   { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12 }, role: 'alert' },
-                  t('panelError').replace('{reason}', state.error),
+                  // A function replacement keeps `$&`/`$'` in a provider
+                  // message from being read as a replacement pattern.
+                  t('panelError').replace('{reason}', () => describeReason(t, state.error)),
                 )
               : null,
-            text !== '' ? h('pre', { style: bodyStyle }, text) : null,
+            text !== ''
+              ? h('pre', {
+                  ref: bodyRef,
+                  style: bodyStyle,
+                  onScroll: () => {
+                    const node = bodyRef.current
+                    if (node !== null) {
+                      followRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 24
+                    }
+                  },
+                }, text)
+              : null,
             state.status !== 'error' && text === '' && !reasoning
               ? h('div', { style: hintStyle }, t('panelEmpty'))
+              : null,
+            // The streaming text is not a live region (it would read every
+            // token); the finished answer is announced once instead.
+            state.status === 'done' && !applied
+              ? h('div', { role: 'status', 'aria-live': 'polite', style: visuallyHidden }, t('announceReady'))
+              : null,
+            // Applying replaces the whole draft with plain text, so reference
+            // chips in it become their flattened clipboard form.
+            !applied && references > 0
+              ? h('div', { style: hintStyle }, t('panelReferences', { count: String(references) }))
               : null,
             // After applying, the primary action becomes Undo; the note is a live
             // region so a screen reader announces the draft change.
@@ -587,11 +864,24 @@ window.__ModuleLoader__.load({
               'div',
               { style: { display: 'flex', alignItems: 'center', gap: 8 } },
               applied
-                ? h('button', { type: 'button', style: actionStyle(true), onClick: onUndo }, t('panelUndo'))
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      title: useTitle,
+                      style: editable
+                        ? actionStyle(true)
+                        : { ...actionStyle(true), opacity: 0.55, cursor: 'default' },
+                      disabled: !editable,
+                      onClick: onUndo,
+                    },
+                    t('panelUndo'),
+                  )
                 : h(
                     'button',
                     {
                       type: 'button',
+                      title: useTitle,
                       style: canApply ? actionStyle(true) : { ...actionStyle(true), opacity: 0.55, cursor: 'default' },
                       disabled: !canApply,
                       onClick: onUse,
@@ -606,7 +896,7 @@ window.__ModuleLoader__.load({
                   disabled: text.trim() === '',
                   onClick: onCopy,
                 },
-                copied ? t('panelCopied') : t('panelCopy'),
+                copyLabel,
               ),
               h(
                 'a',
@@ -635,17 +925,78 @@ window.__ModuleLoader__.load({
     }
 
 
+    // Inline styles cannot express hover, focus-visible, or a keyframe, so the
+    // control's chrome lives in one stylesheet the plugin owns and removes.
+    const STYLE_TEXT = `
+.dsh-prompt-rewrite-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 999px;
+  background: var(--dsw-specific-selector, transparent);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dsh-prompt-rewrite-trigger:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.dsh-prompt-rewrite-trigger:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .dsh-prompt-rewrite-trigger:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover-solid, var(--dsw-specific-selector, transparent));
+  }
+}
+.dsh-prompt-rewrite-spin {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--dsw-alias-border-l2);
+  border-top-color: var(--dsw-alias-brand-primary);
+  display: inline-block;
+  animation: dsh-prompt-rewrite-spin 0.8s linear infinite;
+}
+@keyframes dsh-prompt-rewrite-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dsh-prompt-rewrite-spin { animation-duration: 2.4s; }
+}
+`
+
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
         const t = ctx.locale.bind(NS)
         ctx.effect(() => ctx.locale.register(NS, DICTIONARIES))
 
+        ctx.effect(() => {
+          const style = document.createElement('style')
+          style.textContent = STYLE_TEXT
+          document.head.appendChild(style)
+          return () => style.remove()
+        })
+
+        // A disabled or reloaded plugin must not keep a paid rewrite running.
+        ctx.effect(() => () => close())
+
         ctx.slots.inject('conversation.input.right', () =>
           ctx.slots.register(
             {
               name: 'conversation.input.right',
-              id: 'prompt-optimizer',
+              // Own cell id: the upstream engine's client uses 'prompt-optimizer'
+              // in its own slots, and a shared cell key replaces its entry.
+              id: 'prompt-rewrite',
               order: 25,
               label: () => t('label'),
             },
@@ -657,7 +1008,7 @@ window.__ModuleLoader__.load({
           ctx.slots.register(
             {
               name: 'conversation.input.dock',
-              id: 'prompt-optimizer',
+              id: 'prompt-rewrite',
               order: 25,
               label: () => t('panelTitle'),
             },
@@ -667,7 +1018,7 @@ window.__ModuleLoader__.load({
 
         ctx.slots.inject('settings.general.item', () =>
           ctx.slots.register(
-            { name: 'settings.general.item', id: 'prompt-optimizer', order: 55 },
+            { name: 'settings.general.item', id: 'prompt-rewrite', order: 55 },
             createStyleSetting(t),
           ),
         )

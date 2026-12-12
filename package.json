@@ -68,7 +68,7 @@
   },
   "engines": {
     "dsh": ">=0.2.1-rc.3 <0.3.0-0",
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.18.5",

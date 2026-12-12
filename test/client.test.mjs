@@ -35,7 +35,13 @@ async function loadDefinition(seed = [], fetchOverride) {
         removeItem: (key) => storage.delete(key),
       },
     },
-    document: { addEventListener() {}, removeEventListener() {} },
+    document: {
+      addEventListener() {},
+      removeEventListener() {},
+      createElement: () => ({ remove() {}, textContent: '' }),
+      head: { appendChild() {} },
+      activeElement: null,
+    },
     navigator: { clipboard: { writeText: async () => {} } },
     fetch: fetchOverride ?? (async () => {
       throw new Error('fetch must not run in a render test')
@@ -50,7 +56,7 @@ async function loadDefinition(seed = [], fetchOverride) {
   vm.createContext(sandbox)
   vm.runInContext(source, sandbox, { filename: 'client.js' })
   assert.ok(definition, 'module did not call window.__ModuleLoader__.load')
-  return { definition, storage }
+  return { definition, storage, sandbox }
 }
 
 const IDLE = {
@@ -67,15 +73,17 @@ const IDLE = {
 }
 
 async function createHarness(seed = [], fetchOverride) {
-  const { definition, storage } = await loadDefinition(seed, fetchOverride)
+  const { definition, storage, sandbox } = await loadDefinition(seed, fetchOverride)
   const holder = { state: IDLE }
   const dicts = {}
+  const allDicts = {}
   const registrations = []
 
   const React = {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat() }),
     useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
     useEffect: () => {},
+    useRef: () => ({ current: null }),
     useSyncExternalStore: (_subscribe, getSnapshot) => fetchOverride ? getSnapshot() : holder.state,
   }
 
@@ -97,6 +105,7 @@ async function createHarness(seed = [], fetchOverride) {
       },
       register: (ns, tables) => {
         dicts[ns] = tables.en
+        allDicts[ns] = tables
         return () => {}
       },
     },
@@ -117,9 +126,11 @@ async function createHarness(seed = [], fetchOverride) {
   const bySlot = (slot) => registrations.find((entry) => entry.name === slot)
   return {
     definition,
-    dict: dicts['prompt-optimizer'],
+    dict: dicts['dsh-prompt-rewrite'],
+    dicts: allDicts['dsh-prompt-rewrite'],
     registrations,
     storage,
+    sandbox,
     setState: (next) => {
       holder.state = next
     },
@@ -150,9 +161,17 @@ const nodes = (node, acc = []) => {
 const buttons = (tree) => nodes(tree).filter((node) => node.type === 'button')
 const selects = (tree) => nodes(tree).filter((node) => node.type === 'select')
 
-const slotProps = (sessionId = 'sess-a') => ({
+const composer = (overrides = {}) => ({
+  draft: 'my draft',
+  phase: 'plain',
+  occurrences: [],
+  ...overrides,
+})
+
+const slotProps = (sessionId = 'sess-a', state = composer()) => ({
   sessionId,
-  useInput: (selector) => selector({ draft: 'my draft' }),
+  useInput: (selector) => selector(state),
+  useProjection: () => undefined,
   inputActions: { setDraft() {}, captureInsertion() {}, insertText() {} },
 })
 
@@ -165,7 +184,7 @@ test('module identity, injection and registrations', async () => {
     'settings.general.item',
   ])
   for (const reg of h.registrations) {
-    assert.equal(reg.id, 'prompt-optimizer')
+    assert.equal(reg.id, 'prompt-rewrite')
     assert.ok(Number.isInteger(reg.order))
   }
   assert.ok(!h.registrations.some((r) => r.name === 'shell.overlay'), 'no timed star popup registers on the shell overlay')
@@ -269,18 +288,28 @@ test('style setting renders all three styles and persists the choice', async () 
   assert.ok(select, 'settings row has no select')
   assert.deepEqual(
     select.children.map((option) => option.props.value),
-    ['plain', 'sections', 'role-task-goal'],
+    ['', 'plain', 'sections', 'role-task-goal'],
   )
   assert.deepEqual(
     select.children.map(text),
-    [h.dict.stylePlain, h.dict.styleSections, h.dict.styleRoleTaskGoal],
+    [
+      h.dict.styleRowDefault.replace('{style}', h.dict.stylePlain),
+      h.dict.stylePlain,
+      h.dict.styleSections,
+      h.dict.styleRoleTaskGoal,
+    ],
   )
-  assert.equal(select.props.value, 'plain', 'defaults to the plain style')
+  assert.equal(select.props.value, '', 'starts on the profile default, not a browser override')
   assert.equal(select.props['aria-label'], h.dict.styleRowTitle)
+  assert.equal(select.props['aria-describedby'], 'dsh-prompt-rewrite-style-description')
   assert.ok(text(tree).includes(h.dict.styleRowTitle), 'row label missing')
 
   select.props.onChange({ target: { value: 'role-task-goal' } })
   assert.equal(h.storage.get(STYLE_KEY), 'role-task-goal')
+
+  // Choosing the profile default clears the override again.
+  select.props.onChange({ target: { value: '' } })
+  assert.equal(h.storage.has(STYLE_KEY), false)
 })
 
 test('style setting starts from a stored override', async () => {
@@ -290,11 +319,22 @@ test('style setting starts from a stored override', async () => {
 
 test('an invalid stored value is ignored', async () => {
   const h = await createHarness([[STYLE_KEY, 'nonsense']])
-  assert.equal(selects(h.Settings())[0].props.value, 'plain')
+  assert.equal(selects(h.Settings())[0].props.value, '', 'an invalid override falls back to the profile default')
 })
 
 const flush = () => new Promise((resolve) => setImmediate(resolve))
-const streamResponse = (...events) => new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''))
+/** The Host's streaming shape: one `data:` frame per event, SSE content type. */
+const streamResponse = (...events) => new Response(
+  events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''),
+  { status: 200, headers: { 'content-type': 'text/event-stream; charset=utf-8' } },
+)
+/** The Host's pre-flight failure shape: JSON `{reason}` under a 4xx or a 200. */
+const reasonResponse = (reason, status = 200) => new Response(JSON.stringify({ reason }), {
+  status,
+  headers: { 'content-type': 'application/json; charset=utf-8' },
+})
+/** Expected alert text; split/join so a `$` in the detail is not a pattern. */
+const withReason = (dict, detail) => dict.panelError.split('{reason}').join(detail)
 
 test('an interrupted stream cannot replace the draft', async () => {
   const h = await createHarness([], async () => streamResponse({ type: 'delta', text: 'partial' }))
@@ -304,11 +344,45 @@ test('an interrupted stream cannot replace the draft', async () => {
   h.Button(props).props.onClick()
   await flush()
   const tree = h.Dock(props)
-  assert.match(text(tree), /unfinished/)
+  assert.ok(text(tree).includes(h.dict.reasonUnfinished), 'unfinished reason not surfaced')
   const use = buttons(tree).find((b) => text(b) === h.dict.panelUse)
   assert.equal(use.props.disabled, true)
   use.props.onClick()
   assert.equal(writes, 0)
+})
+
+test('a 200 JSON reason is surfaced instead of empty-output', async () => {
+  const h = await createHarness([], async () => reasonResponse('session-not-live'))
+  const props = slotProps()
+  h.Button(props).props.onClick()
+  await flush()
+  const tree = h.Dock(props)
+  const alert = nodes(tree).filter((node) => node.props?.role === 'alert')[0]
+  assert.ok(alert, 'no alert rendered')
+  assert.equal(text(alert), withReason(h.dict, h.dict.reasonSessionNotLive))
+  assert.ok(!text(tree).includes('empty-output'), 'raw reason leaked as empty-output')
+})
+
+test('a 4xx JSON reason is surfaced instead of the bare status', async () => {
+  const h = await createHarness([], async () => reasonResponse('forbidden', 403))
+  const props = slotProps()
+  h.Button(props).props.onClick()
+  await flush()
+  const alert = nodes(h.Dock(props)).filter((node) => node.props?.role === 'alert')[0]
+  assert.equal(text(alert), withReason(h.dict, h.dict.reasonForbidden))
+})
+
+test('an unknown provider reason passes through, and $ patterns render literally', async () => {
+  const reason = 'provider said $& and $\' are reserved'
+  const h = await createHarness([], async () => new Response(
+    JSON.stringify({ reason }),
+    { status: 200, headers: { 'content-type': 'application/json' } },
+  ))
+  const props = slotProps()
+  h.Button(props).props.onClick()
+  await flush()
+  const alert = nodes(h.Dock(props)).filter((node) => node.props?.role === 'alert')[0]
+  assert.equal(text(alert), withReason(h.dict, reason))
 })
 
 test('a cancelled request cannot reset its replacement, and Use/Undo preserves the draft', async () => {
@@ -331,3 +405,121 @@ test('a cancelled request cannot reset its replacement, and Use/Undo preserves t
   buttons(h.Dock(current)).find((b) => text(b) === h.dict.panelUndo).props.onClick()
   assert.equal(draft, 'original draft')
 })
+
+
+test('an over-long draft is refused locally instead of being truncated', async () => {
+  let fetched = false
+  const h = await createHarness([], async () => {
+    fetched = true
+    return streamResponse({ type: 'done', text: 'never' })
+  })
+  const props = slotProps('sess-a', composer({ draft: 'x'.repeat(6001) }))
+  h.Button(props).props.onClick()
+  await flush()
+  assert.equal(fetched, false, 'an over-long draft must not reach the Host')
+  const alert = nodes(h.Dock(props)).filter((node) => node.props?.role === 'alert')[0]
+  assert.equal(text(alert), withReason(h.dict, h.dict.reasonDraftTooLong))
+})
+
+test('the composer route travels with the request', async () => {
+  let sent
+  const h = await createHarness([], async (_url, init) => {
+    sent = JSON.parse(init.body)
+    return streamResponse({ type: 'done', text: 'OPT' })
+  })
+  const props = {
+    ...slotProps(),
+    useProjection: (key) => (key === 'modelSelection' ? { next: { provider: 'ollama', model: 'local-big' }, lastUsed: null } : undefined),
+  }
+  h.Button(props).props.onClick()
+  await flush()
+  assert.deepEqual(sent.route, { provider: 'ollama', model: 'local-big' })
+})
+
+test('a retried attempt replaces the streamed text instead of appending to it', async () => {
+  const h = await createHarness([], async () => streamResponse(
+    { type: 'delta', text: 'first attempt' },
+    { type: 'reset' },
+    { type: 'delta', text: 'second attempt' },
+    { type: 'done', text: 'second attempt' },
+  ))
+  const props = slotProps()
+  h.Button(props).props.onClick()
+  await flush()
+  const tree = h.Dock(props)
+  assert.ok(!text(tree).includes('first attempt'), 'the discarded attempt leaked into the panel')
+  assert.ok(text(tree).includes('second attempt'))
+})
+
+test('a draft with reference chips warns that applying flattens them', async () => {
+  const h = await createHarness()
+  h.setState({ ...IDLE, open: true, status: 'done', sessionId: 'sess-a', result: 'OPT', live: 'OPT' })
+  const tree = h.Dock(slotProps('sess-a', composer({ occurrences: [{}, {}] })))
+  assert.ok(text(tree).includes(h.dict.panelReferences.split('{count}').join('2')), 'reference warning missing')
+})
+
+test('Use waits for an idle composer', async () => {
+  const h = await createHarness()
+  h.setState({ ...IDLE, open: true, status: 'done', sessionId: 'sess-a', result: 'OPT', live: 'OPT' })
+  const tree = h.Dock(slotProps('sess-a', composer({ phase: 'sending' })))
+  const use = buttons(tree).find((button) => text(button) === h.dict.panelUse)
+  assert.equal(use.props.disabled, true)
+  assert.equal(use.props.title, h.dict.panelBusy)
+})
+
+test('applying without a draft editor reports it instead of claiming success', async () => {
+  const h = await createHarness([], async () => streamResponse({ type: 'done', text: 'OPT' }))
+  const props = slotProps()
+  props.inputActions = {}
+  h.Button(props).props.onClick()
+  await flush()
+  const use = buttons(h.Dock(props)).find((button) => text(button) === h.dict.panelUse)
+  assert.equal(use.props.disabled, false)
+  use.props.onClick()
+  const alert = nodes(h.Dock(props)).filter((node) => node.props?.role === 'alert')[0]
+  assert.equal(text(alert), withReason(h.dict, h.dict.reasonNoEditor))
+})
+
+test('the finished rewrite is announced once', async () => {
+  const h = await createHarness()
+  h.setState({ ...IDLE, open: true, status: 'done', sessionId: 'sess-a', result: 'OPT', live: 'OPT' })
+  const live = nodes(h.Dock(slotProps())).filter((node) => node.props?.['aria-live'] === 'polite')
+  assert.equal(live.length, 1)
+  assert.equal(text(live[0]), h.dict.announceReady)
+})
+
+
+test('both locale dictionaries carry exactly the same keys', async () => {
+  const h = await createHarness()
+  assert.ok(h.dicts, 'dictionary tables not captured')
+  assert.deepEqual(Object.keys(h.dicts.zh).sort(), Object.keys(h.dicts.en).sort())
+})
+
+test('every literal translate key exists in the dictionary', async () => {
+  const h = await createHarness()
+  const source = await readFile(CLIENT_PATH, 'utf8')
+  const used = new Set([...source.matchAll(/\bt\('([A-Za-z]+)'/g)].map((match) => match[1]))
+  assert.ok(used.size > 20, 'no translate keys found')
+  const missing = [...used].filter((key) => h.dict[key] === undefined)
+  assert.deepEqual(missing, [], 'translate keys missing from the dictionary')
+})
+
+test('a composer whose slot kit lacks the model projection still rewrites', async () => {
+  let sent
+  const h = await createHarness([], async (_url, init) => {
+    sent = JSON.parse(init.body)
+    return streamResponse({ type: 'done', text: 'OPT' })
+  })
+  const props = slotProps()
+  delete props.useProjection
+  h.Button(props).props.onClick()
+  await flush()
+  assert.equal(sent.route, undefined, 'no route is sent when the kit cannot offer one')
+  assert.equal(eventsOfDone(h, props), 'OPT')
+})
+
+/** The completed text the panel shows, read after the stream settles. */
+function eventsOfDone(h, props) {
+  const pre = nodes(h.Dock(props)).find((node) => node.type === 'pre')
+  return pre === undefined ? '' : text(pre)
+}

@@ -1,5 +1,61 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- The answer is validated against the requested style before it is offered. A
+  missing heading, a too-thin body, headings in `plain`, or a missing
+  Role/Task/Goal label earns exactly one retry, with the defect passed to the
+  engine as its diagnosis; an answer that still misses is shown, not hidden.
+- Hitting the output limit gets one larger budget (1 600 → 3 200 tokens) instead
+  of being presented as a complete prompt; a second hit fails with `truncated`.
+- The composer's pending model is sent with the request and used when the
+  adapter accepts it, falling back to the session's last route and then the
+  profile default — the panel names the model that actually answered.
+- Per-session single flight: a newer rewrite supersedes the older one instead of
+  racing two panels, a closed tab aborts the model call, and a disabled plugin
+  aborts whatever it still had running.
+- `Config.timeoutMs` (default 90 000) bounds the whole call including retries.
+- A rewrite over reference chips warns how many become plain text when applied.
+- The finished answer is announced to screen readers, and a keyboard-triggered
+  rewrite moves focus into the panel.
+- The style row offers **Profile default**, which clears a browser override, and
+  says so when the profile default cannot be read.
+
+### Fixed
+
+- A failed rewrite now reports the reason the Host sent. The endpoint answers
+  pre-flight failures with JSON (`session-not-live`, `no-route`, `forbidden`,
+  validation errors) and the panel only decoded the SSE stream, so every one of
+  them was displayed as `empty-output`. Known reasons are localized in English
+  and Chinese; unrecognised provider text passes through trimmed.
+- A draft containing `$` replacement patterns no longer corrupts the
+  meta-prompt. `buildOptimizePrompt()` splices the draft in with
+  `String.prototype.replace`, so `$'` deleted text, `` $` `` duplicated the whole
+  prompt prefix into the instruction, and `$&` injected the placeholder itself.
+- A deadline reports `timeout` instead of ending the stream with no event, which
+  the panel could only describe as `unfinished`.
+- Drafts over 6 000 characters are refused before the request instead of being
+  silently rewritten from a prefix and replacing the whole draft on **Use**.
+- **Use** replaces the draft only through `setDraft`; the insert-at-caret
+  fallback is gone, the button waits while the composer is sending, and a
+  composer that cannot replace text reports it instead of claiming success.
+- Escape no longer makes an applied rewrite unrecoverable. Every popover in the
+  app listens for Escape on `document`, so dismissing one also closed this panel
+  and dropped the undo backup; the panel now only takes an Escape that is raised
+  inside it once a draft has been replaced, and closing no longer clears the
+  backup.
+- A failed **Copy** says so instead of silently not changing.
+- The result panel keeps the host's menu surface (backdrop blur, 16 px radius)
+  and the composer control matches the host's controls: borderless, with a hover
+  fill and a visible focus ring, and a spinner that actually animates.
+- The panel's client namespace and slot cell ids are `dsh-prompt-rewrite` /
+  `prompt-rewrite`, so a loaded upstream engine client can no longer collide
+  with this one's dictionaries or replace its entries.
+- The defaults endpoint answers in its JSON shape even when a service is
+  missing, and an empty provider/model pair is no longer accepted as a route.
+
 ## 0.2.6 — 2026-12-05
 
 ### Changed

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Prompt Rewrite",
-    "description": "Analyze and rewrite the composer draft into a structured Role/Task/Context/Format prompt before sending. Runs on the session's own model."
+    "description": "Rewrite the composer draft into a prompt the model can execute — plain, sectioned, or role/task/goal — preview it, then apply or undo. The answer is validated before it is offered, and the rewrite runs on the session's own model."
   }
 }

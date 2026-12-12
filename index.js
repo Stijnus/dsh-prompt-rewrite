@@ -2,7 +2,7 @@
  * Host half of the Prompt Rewrite plugin.
  *
  * Two same-origin endpoints serve the composer and its settings row:
- * - `POST /prompt-optimizer/optimize` streams `meta`, `delta`, `done`, `error`.
+ * - `POST /prompt-optimizer/optimize` streams `meta`, `reset`, `delta`, `done`, `error`.
  * - `GET  /prompt-optimizer/defaults` reports the profile-configured style.
  *
  * `outputStyle` selects the shape the engine emits: `plain` (heading-free
@@ -13,30 +13,46 @@
  * The rewrite itself is not re-implemented here: the system prompt comes from
  * the `oss-prompt-optimizer` package, whose `buildOptimizePrompt()` builds the
  * Role/Task/Context/Format meta-prompt and `detectLanguage()` picks the meta-prompt
- * language. This plugin only wires that engine to the composer and streams the
- * answer back; nothing is written to the Session, and the user's draft is never
- * modified by the Host.
+ * language. This plugin wires that engine to the composer, validates the answer
+ * against the same output contract the engine enforces (retrying once with a
+ * diagnosis), and streams it back; nothing is written to the Session, and the
+ * user's draft is never modified by the Host.
  */
 
 import z from '@deepseek-ai/schemastery'
-import { buildOptimizePrompt, detectLanguage } from 'oss-prompt-optimizer'
+import {
+  buildOptimizePrompt,
+  detectLanguage,
+  hasAllSections,
+  hasSubstantialContent,
+  hasValidSections,
+  INCOMPLETE_SECTIONS_MESSAGE,
+  plainHeadingsMessage,
+  REQUIRED_SECTIONS,
+  thinOutputMessage,
+  thinSectionsMessage,
+} from 'oss-prompt-optimizer'
 
 export const name = 'prompt-optimizer'
 
 export const inject = ['connection', 'llm', 'sessions', 'webServer']
 
 /**
- * Profile-level default for the rewrite shape. Override it in `cordis.patch.yml`:
+ * Profile-level defaults for the rewrite shape and the whole-call deadline.
+ * Override them in `cordis.patch.yml`:
  *
  * ```yaml
  * - id: prompt-optimizer
  *   name: 'dsh-prompt-rewrite'
  *   config:
  *     outputStyle: sections
+ *     timeoutMs: 120000
  * ```
  */
 export const Config = z.object({
   outputStyle: z.union(['plain', 'sections', 'role-task-goal']).default('plain'),
+  /** Whole-call deadline, covering every retry attempt. */
+  timeoutMs: z.natural().min(100).max(600_000).default(90_000),
 })
 
 /** Output shapes accepted by `buildOptimizePrompt()`. */
@@ -51,17 +67,36 @@ const ENDPOINT = '/prompt-optimizer/optimize'
 /** Same-origin endpoint the settings row reads its effective default from. */
 const DEFAULTS_ENDPOINT = '/prompt-optimizer/defaults'
 
-/** Request bound: one draft per call. */
-const MAX_BODY_BYTES = 32 * 1024
+/** Request bound: one draft per call, matching the Client's own bound. */
+const MAX_BODY_BYTES = 64 * 1024
 
-/** The rewrite target; the Client bounds it too. */
+/** The rewrite target; the Client bounds it too and refuses longer drafts. */
 const MAX_DRAFT_CHARS = 6_000
 
-/** Output budget for one rewrite. */
+/** Output budget for one rewrite attempt. */
 const MAX_OUTPUT_TOKENS = 1_600
 
-/** Whole-call deadline; a rewrite is a single auxiliary model call. */
+/** Ceiling for the one automatic output-budget expansion. */
+const MAX_OUTPUT_TOKENS_CAP = 4_000
+
+/** Whole-call deadline when the profile names none. */
 const TIMEOUT_MS = 90_000
+
+/** One validation retry: attempt 0, then one attempt carrying the diagnosis. */
+const MAX_ATTEMPTS = 2
+
+/** Content floor for the output-contract checks, matching the engine's `minSectionChars`. */
+const MIN_OUTPUT_CHARS = 10
+
+/** Sampling temperature for a rewrite; the engine's own default. */
+const TEMPERATURE = 0.2
+
+/**
+ * A short line a model puts before the answer instead of only the prompt. Only
+ * whole-line, recognisably framing text is stripped; anything else is kept so a
+ * legitimate opening sentence is never eaten.
+ */
+const LEADING_PROSE = /^(?:here (?:is|'s) (?:the|your) (?:optimized|rewritten|improved) prompt|(?:the )?(?:optimized|rewritten|improved) prompt|以下是(?:优化|改写)(?:后)?的?提示词|(?:优化|改写)(?:后)?的提示词)[:：]?$/i
 
 /**
  * Closing instruction of the user turn. The draft itself is already embedded in
@@ -80,13 +115,23 @@ const USER_TURN = {
  *   service-class form; both shapes are accepted).
  */
 export function apply(ctx, config) {
-  const defaults = { outputStyle: styleOf(config?.outputStyle) ?? DEFAULT_STYLE }
+  const defaults = {
+    outputStyle: styleOf(config?.outputStyle) ?? DEFAULT_STYLE,
+    timeoutMs: positiveOf(config?.timeoutMs) ?? TIMEOUT_MS,
+  }
+  /** One live rewrite per Session: a newer request supersedes the older one. */
+  const active = new Map()
+
+  ctx.effect(() => () => {
+    for (const controller of active.values()) controller.abort()
+    active.clear()
+  })
 
   ctx.effect(() =>
     ctx.webServer.register({
       kind: 'exact',
       path: ENDPOINT,
-      handler: (request, response) => serve(ctx, defaults, request, response),
+      handler: (request, response) => serve(ctx, defaults, active, request, response),
     }),
   )
 
@@ -105,6 +150,12 @@ function styleOf(value) {
   return typeof raw === 'string' && STYLES.includes(raw) ? raw : undefined
 }
 
+/** Read a positive integer from a plain config value or a schemastery ref. */
+function positiveOf(value) {
+  const raw = typeof value === 'number' ? value : typeof value?.get === 'function' ? value.get() : undefined
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 100 ? raw : undefined
+}
+
 /**
  * Admit one defaults read and report the effective profile default.
  * @param ctx - plugin context.
@@ -113,30 +164,39 @@ function styleOf(value) {
  * @param response - Node response.
  */
 async function serveDefaults(ctx, defaults, request, response) {
-  const admission = ctx.connection.admit(request)
-  if ('rejection' in admission) {
-    respond(response, admission.rejection, { reason: 'unauthorized' })
-    return
+  try {
+    const admission = ctx.connection.admit(request)
+    if ('rejection' in admission) {
+      respond(response, admission.rejection, { reason: 'unauthorized' })
+      return
+    }
+    if (admission.peer.principal.kind !== 'owner') {
+      respond(response, 403, { reason: 'forbidden' })
+      return
+    }
+    if (request.method !== 'GET') {
+      respond(response, 405, { reason: 'method-not-allowed' })
+      return
+    }
+    respond(response, 200, { outputStyle: defaults.outputStyle, styles: STYLES })
+  } catch (error) {
+    // The settings row reads this endpoint; a partial service graph must still
+    // answer in the JSON shape it expects instead of a bare status.
+    ctx.logger?.warn?.('prompt-optimizer: defaults read failed', error)
+    if (response.headersSent === true) closeStream(response)
+    else respond(response, 500, { reason: shortReason(error) })
   }
-  if (admission.peer.principal.kind !== 'owner') {
-    respond(response, 403, { reason: 'forbidden' })
-    return
-  }
-  if (request.method !== 'GET') {
-    respond(response, 405, { reason: 'method-not-allowed' })
-    return
-  }
-  respond(response, 200, { outputStyle: defaults.outputStyle, styles: STYLES })
 }
 
 /**
  * Admit, validate, and stream one rewrite.
  * @param ctx - plugin context.
  * @param defaults - resolved profile defaults.
+ * @param active - per-Session in-flight controllers; a newer request supersedes.
  * @param request - Node request.
  * @param response - Node response.
  */
-async function serve(ctx, defaults, request, response) {
+async function serve(ctx, defaults, active, request, response) {
   try {
     const admission = ctx.connection.admit(request)
     if ('rejection' in admission) {
@@ -175,9 +235,15 @@ async function serve(ctx, defaults, request, response) {
       return
     }
 
-    const draft = typeof body.draft === 'string' ? body.draft.slice(0, MAX_DRAFT_CHARS) : ''
+    const draft = typeof body.draft === 'string' ? body.draft : ''
     if (draft.trim() === '') {
       respond(response, 400, { reason: 'no-draft' })
+      return
+    }
+    // Refuse instead of rewriting a prefix: the Client would otherwise replace
+    // the whole draft with an answer that never saw its tail.
+    if (draft.length > MAX_DRAFT_CHARS) {
+      respond(response, 400, { reason: 'draft-too-long' })
       return
     }
 
@@ -188,53 +254,81 @@ async function serve(ctx, defaults, request, response) {
       return
     }
 
-    const route = resolveRoute(ctx, session)
-    if (route === undefined) {
-      respond(response, 200, { reason: 'no-route' })
-      return
-    }
-
     // A per-request override wins; an unknown value falls back to the profile
     // default instead of failing the rewrite.
     const requestedStyle = typeof body.outputStyle === 'string' ? body.outputStyle : ''
     const outputStyle = STYLES.includes(requestedStyle) ? requestedStyle : defaults.outputStyle
 
-    let metaLanguage
-    let system
-    try {
-      // Mirror the upstream defaults: `metaPromptLanguage: 'auto'` resolves to
-      // detectLanguage(input) and `outputLanguage: 'auto'` leaves the output
-      // language unpinned, so the rewrite follows the draft instead of an
-      // injected "- 输出语言固定为：en" line. `outputStyle: 'plain'` keeps the
-      // answer a heading-free prompt body, which is what the composer holds.
-      metaLanguage = detectLanguage(draft)
-      system = buildOptimizePrompt(draft, 'auto', undefined, undefined, outputStyle, metaLanguage)
-    } catch (error) {
-      respond(response, 200, { reason: shortReason(error) })
+    const route = resolveRoute(ctx, session)
+    const prepared = await pickRoute(ctx, route, requestedRoute(body.route))
+    if (prepared === undefined) {
+      respond(response, 200, { reason: 'no-route' })
+      return
+    }
+    if (prepared.error !== undefined) {
+      // The route exists but its adapter cannot prepare this call; report what
+      // the adapter said instead of claiming there is no model at all.
+      ctx.logger?.warn?.('prompt-optimizer: model route preparation failed', prepared.error)
+      respond(response, 200, { reason: shortReason(prepared.error) })
       return
     }
 
+    const metaLanguage = detectLanguage(draft)
+
+    // Last-wins per Session: two tabs rewriting the same session would
+    // otherwise race their panels, and the older answer is never shown anyway.
+    const previous = active.get(sessionId)
+    if (previous !== undefined) previous.abort()
+    const supersede = new AbortController()
+    active.set(sessionId, supersede)
+
     const disconnect = watchDisconnect(response)
     openStream(response)
-    const deadline = timedSignal(disconnect.signal, TIMEOUT_MS)
+    const deadline = createDeadline([
+      { signal: disconnect.signal, reason: 'disconnect' },
+      { signal: supersede.signal, reason: 'superseded' },
+    ], defaults.timeoutMs)
     try {
       sendEvent(response, {
         type: 'meta',
-        provider: route.provider,
-        model: route.model,
+        provider: prepared.route.provider,
+        model: prepared.route.model,
         language: metaLanguage,
         outputStyle,
       })
-      const text = await runModel(ctx, route, system, metaLanguage, deadline.signal, (delta) => {
-        if (!deadline.signal.aborted) sendEvent(response, { type: 'delta', text: delta })
+      const text = await runRewrite({
+        ctx,
+        route: prepared.route,
+        call: prepared.call,
+        draft,
+        outputStyle,
+        metaLanguage,
+        sessionId,
+        signal: deadline.signal,
+        emit: {
+          delta: (delta) => {
+            if (!deadline.signal.aborted) sendEvent(response, { type: 'delta', text: delta })
+          },
+          reset: () => {
+            if (!deadline.signal.aborted) sendEvent(response, { type: 'reset' })
+          },
+        },
       })
-      if (deadline.signal.aborted) return
-      if (text.trim() === '') sendEvent(response, { type: 'error', reason: 'empty-output' })
-      else sendEvent(response, { type: 'done', text })
+      if (deadline.signal.aborted) {
+        reportAbort(ctx, deadline, response)
+        return
+      }
+      sendEvent(response, { type: 'done', text })
     } catch (error) {
-      if (!deadline.signal.aborted) sendEvent(response, { type: 'error', reason: shortReason(error) })
+      if (deadline.signal.aborted) {
+        reportAbort(ctx, deadline, response)
+      } else {
+        ctx.logger?.warn?.('prompt-optimizer: rewrite failed', error)
+        sendEvent(response, { type: 'error', reason: shortReason(error) })
+      }
     } finally {
       deadline.dispose()
+      if (active.get(sessionId) === supersede) active.delete(sessionId)
       closeStream(response)
     }
   } catch (error) {
@@ -243,16 +337,123 @@ async function serve(ctx, defaults, request, response) {
   }
 }
 
+/** Tell the Client why a run stopped, unless it stopped because it left. */
+function reportAbort(ctx, deadline, response) {
+  const reason = deadline.reason()
+  if (reason === 'timeout' || reason === 'superseded') {
+    if (reason === 'timeout') ctx.logger?.warn?.(`prompt-optimizer: rewrite timed out after ${deadline.timeoutMs()}ms`)
+    sendEvent(response, { type: 'error', reason })
+  }
+}
+
 /**
- * Run one model call over the supplied meta-prompt and return its text.
- * @returns the assembled answer; throws when the stream did not finish cleanly.
+ * Read the Client's pending composer route, if it sent one.
+ * @param value - raw `route` field.
+ * @returns the route pair, or undefined when absent/invalid.
  */
-async function runModel(ctx, route, system, metaLanguage, signal, onDelta) {
-  const call = await ctx.llm.prepareCall(
-    { provider: route.provider, model: route.model, maxTokens: MAX_OUTPUT_TOKENS },
-    signal,
+function requestedRoute(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const { provider, model } = value
+  if (typeof provider !== 'string' || provider === '') return undefined
+  if (typeof model !== 'string' || model === '') return undefined
+  return { provider, model }
+}
+
+/**
+ * Prepare the best available route: the composer's pending selection when the
+ * adapter accepts it, otherwise the Session's last route, otherwise the profile
+ * default. Preparation resolves the adapter and validates the pair without
+ * dispatching, so a stale selection falls back instead of failing the rewrite.
+ * @returns `{route, call}`, `{route, error}` when the fallback cannot prepare,
+ *   or undefined when no route exists at all.
+ */
+async function pickRoute(ctx, fallback, requested) {
+  if (requested !== undefined) {
+    try {
+      return {
+        route: requested,
+        call: await prepareCall(ctx, requested, MAX_OUTPUT_TOKENS),
+      }
+    } catch {
+      // The composer can name a model this process no longer mounts.
+    }
+  }
+  if (fallback === undefined) return undefined
+  try {
+    return { route: fallback, call: await prepareCall(ctx, fallback, MAX_OUTPUT_TOKENS) }
+  } catch (error) {
+    return { route: fallback, error }
+  }
+}
+
+/** Resolve one call under the current adapter registration. */
+function prepareCall(ctx, route, maxTokens) {
+  return ctx.llm.prepareCall(
+    { provider: route.provider, model: route.model, maxTokens },
+    undefined,
     (controls) => controls,
   )
+}
+
+/**
+ * Run the rewrite and validate the answer against the engine's own output
+ * contract. A defective first answer is retried once with the defect as the
+ * engine's diagnosis; a truncated answer gets one larger output budget instead
+ * of being offered as complete.
+ * @returns the sanitized prompt text.
+ * @throws {Error} carrying the client-facing reason (a {@link RewriteError} code
+ *   or a provider message).
+ */
+async function runRewrite({ ctx, route, call, draft, outputStyle, metaLanguage, sessionId, signal, emit }) {
+  const escaped = escapeDraft(draft)
+  let diagnosis
+  let current = call
+  let best = ''
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    if (attempt > 0) emit.reset()
+    let system
+    try {
+      system = buildOptimizePrompt(escaped, 'auto', undefined, undefined, outputStyle, metaLanguage, diagnosis)
+    } catch (error) {
+      throw new RewriteError(shortReason(error))
+    }
+    let result
+    try {
+      result = await runModel(current, system, metaLanguage, sessionId, signal, emit.delta)
+    } catch (error) {
+      // A retry can fail on its own; the first answer is still the better one.
+      if (best !== '') return best
+      throw error
+    }
+    const maxTokens = current.config.maxTokens ?? MAX_OUTPUT_TOKENS
+    if (result.finish.kind === 'max-tokens') {
+      if (attempt === 0 && maxTokens < MAX_OUTPUT_TOKENS_CAP) {
+        current = await prepareCall(ctx, route, Math.min(maxTokens * 2, MAX_OUTPUT_TOKENS_CAP))
+        continue
+      }
+      throw new RewriteError('truncated')
+    }
+    const clean = sanitizeOutput(result.text)
+    if (clean === '') {
+      if (best !== '') return best
+      throw new RewriteError('empty-output')
+    }
+    best = clean
+    const defect = outputDefect(clean, outputStyle)
+    if (defect === '') return clean
+    const next = diagnosisFor(defect)
+    if (next === '' || attempt === MAX_ATTEMPTS - 1) return clean
+    diagnosis = next
+  }
+  throw new RewriteError(best === '' ? 'empty-output' : 'truncated')
+}
+
+/**
+ * Run one prepared model call over the supplied meta-prompt.
+ * @returns the assembled text and the terminal finish reason.
+ * @throws when the stream did not finish, or finished with a failure.
+ */
+async function runModel(call, system, metaLanguage, sessionId, signal, onDelta) {
   const messages = [
     {
       role: 'user',
@@ -261,7 +462,16 @@ async function runModel(ctx, route, system, metaLanguage, signal, onDelta) {
   ]
   let text = ''
   let finish
-  for await (const chunk of call.stream({ ...call.config, messages, system, signal })) {
+  const options = {
+    ...call.config,
+    messages,
+    system,
+    temperature: TEMPERATURE,
+    purpose: 'prompt-rewrite',
+    ...sessionId === '' ? {} : { sessionId },
+    signal,
+  }
+  for await (const chunk of call.stream(options)) {
     signal.throwIfAborted()
     if (chunk.type === 'text-delta' && typeof chunk.text === 'string') {
       text += chunk.text
@@ -270,7 +480,7 @@ async function runModel(ctx, route, system, metaLanguage, signal, onDelta) {
       finish = chunk.reason
     }
   }
-  if (finish === undefined) throw new Error('unfinished')
+  if (finish === undefined) throw new RewriteError('unfinished')
   if (finish.kind !== 'stop' && finish.kind !== 'max-tokens') {
     const failure = finish.failure
     throw new Error(
@@ -281,15 +491,86 @@ async function runModel(ctx, route, system, metaLanguage, signal, onDelta) {
           : 'failed',
     )
   }
-  return text
+  return { text, finish }
+}
+
+/**
+ * Strip the wrappers a model puts around an otherwise usable answer: one outer
+ * code fence, and a leading "Here is the optimized prompt:" line.
+ * @param text - raw model output.
+ * @returns the prompt body.
+ */
+function sanitizeOutput(text) {
+  let out = text.trim()
+  const fenced = /^```[^\n]*\n([\s\S]*?)\n?```$/.exec(out)
+  if (fenced !== null) out = fenced[1].trim()
+  const lines = out.split('\n')
+  if (lines.length > 1) {
+    const first = lines[0].trim()
+    if (first.length > 0 && first.length < 120 && LEADING_PROSE.test(first)) {
+      out = lines.slice(1).join('\n').trim()
+    }
+  }
+  return out
+}
+
+/**
+ * Heading labels the `plain` style refuses: the four canonical names plus the
+ * Chinese variants the engine's own checker accepts.
+ */
+const SECTION_HEADINGS = [...REQUIRED_SECTIONS, '角色', '任务', '背景', '上下文', '语境', '输出', '格式']
+
+/** Whether a section heading appears anywhere in `text`. */
+function hasSectionHeadings(text) {
+  return SECTION_HEADINGS.some((label) => new RegExp(`^#{1,6}\\s*${label}(?![A-Za-z])`, 'm').test(text))
+}
+
+/** Whether the Role/Task/Goal labeled form appears (either language). */
+function hasRoleTaskGoalLabels(text) {
+  const zh = ['角色', '任务', '目标'].every((label) => new RegExp(`^${label}[:：]`, 'm').test(text))
+  const en = ['Role', 'Task', 'Goal'].every((label) => new RegExp(`^${label}[:：]`, 'm').test(text))
+  return zh || en
+}
+
+/**
+ * Name the contract defect in one answer, or '' when it satisfies the style.
+ * Only the checks the engine exports are used, plus the two fixed label shapes.
+ */
+function outputDefect(text, style) {
+  if (style === 'plain') {
+    if (!hasSubstantialContent(text, MIN_OUTPUT_CHARS)) return 'thin'
+    if (hasSectionHeadings(text)) return 'headings'
+    return ''
+  }
+  if (style === 'role-task-goal') {
+    if (!hasRoleTaskGoalLabels(text)) return 'labels'
+    if (!hasSubstantialContent(text, MIN_OUTPUT_CHARS)) return 'thin'
+    return ''
+  }
+  if (!hasValidSections(text, MIN_OUTPUT_CHARS)) return hasAllSections(text) ? 'thin-sections' : 'sections'
+  return ''
+}
+
+/** The corrective line the engine injects for a defect; '' when not retryable. */
+function diagnosisFor(defect) {
+  switch (defect) {
+    case 'thin': return thinOutputMessage(MIN_OUTPUT_CHARS)
+    case 'headings': return plainHeadingsMessage()
+    case 'labels': return 'the output must use the labeled lines Role:, Task:, Goal: (or 角色:, 任务:, 目标:)'
+    case 'sections': return INCOMPLETE_SECTIONS_MESSAGE
+    case 'thin-sections': return thinSectionsMessage(MIN_OUTPUT_CHARS)
+    default: return ''
+  }
 }
 
 /** Prefer the route the Session already used, then the profile default. */
 function resolveRoute(ctx, session) {
   const config = session.requestHeader?.()?.config
-  if (typeof config?.provider === 'string' && typeof config.model === 'string') return config
+  if (typeof config?.provider === 'string' && config.provider !== ''
+    && typeof config.model === 'string' && config.model !== '') return config
   const fallback = ctx.get('agentDefaultModel')?.currentSelection()
-  if (typeof fallback?.provider === 'string' && typeof fallback.model === 'string') return fallback
+  if (typeof fallback?.provider === 'string' && fallback.provider !== ''
+    && typeof fallback.model === 'string' && fallback.model !== '') return fallback
   return undefined
 }
 
@@ -297,6 +578,29 @@ function resolveRoute(ctx, session) {
 function shortReason(error) {
   const message = error instanceof Error ? error.message : String(error)
   return message.length > 160 ? `${message.slice(0, 160)}…` : message
+}
+
+/**
+ * Neutralize `$` replacement patterns in the draft before the engine splices it
+ * into the meta-prompt. `buildOptimizePrompt()` embeds the draft with
+ * `String.prototype.replace`, whose *string* replacement reads `$&`, `$'`, `` $` ``
+ * and `$$` — so a draft such as "explain $& in sed" would inject the placeholder
+ * itself, `$'` would drop text, and `` $` `` would duplicate the whole prompt
+ * prefix into the instruction. Doubling every `$` makes that single replacement
+ * emit the draft verbatim, because each `$$` collapses back to one `$`.
+ * @param draft - the raw composer draft.
+ * @returns the same text with every `$` doubled.
+ */
+function escapeDraft(draft) {
+  return draft.split('$').join('$$')
+}
+
+/** A failure whose message is already the client-facing reason code. */
+class RewriteError extends Error {
+  constructor(reason) {
+    super(reason)
+    this.name = 'RewriteError'
+  }
 }
 
 function readJsonBody(request) {
@@ -339,6 +643,7 @@ function openStream(response) {
     'content-type': 'text/event-stream; charset=utf-8',
     'cache-control': 'no-store, no-transform',
     'x-accel-buffering': 'no',
+    'x-content-type-options': 'nosniff',
   })
   response.flushHeaders?.()
 }
@@ -366,21 +671,49 @@ function respond(response, status, payload) {
   response.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
   })
   response.end(JSON.stringify(payload))
 }
 
-function timedSignal(signal, timeoutMs) {
+/**
+ * One deadline over several abort sources plus a timer, remembering why it
+ * fired so the Client can be told the difference between a timeout, a
+ * superseded run, and a closed tab.
+ * @param sources - labelled upstream signals.
+ * @param timeoutMs - whole-call deadline.
+ */
+function createDeadline(sources, timeoutMs) {
   const controller = new AbortController()
-  const abort = () => controller.abort()
-  if (signal.aborted) controller.abort()
-  else signal.addEventListener('abort', abort, { once: true })
-  const timer = setTimeout(abort, timeoutMs)
+  let reason = ''
+  let timedOut = false
+  const bound = []
+  const abortWith = (why) => {
+    if (controller.signal.aborted) return
+    reason = why
+    controller.abort()
+  }
+  for (const source of sources) {
+    if (source.signal.aborted) {
+      abortWith(source.reason)
+      break
+    }
+    const onAbort = () => abortWith(source.reason)
+    source.signal.addEventListener('abort', onAbort, { once: true })
+    bound.push([source.signal, onAbort])
+  }
+  const timer = setTimeout(() => {
+    timedOut = true
+    abortWith('timeout')
+  }, timeoutMs)
   return {
     signal: controller.signal,
+    reason: () => reason,
+    timedOut: () => timedOut,
+    timeoutMs: () => timeoutMs,
     dispose() {
       clearTimeout(timer)
-      signal.removeEventListener('abort', abort)
+      for (const [signal, onAbort] of bound) signal.removeEventListener('abort', onAbort)
     },
   }
 }
