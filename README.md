@@ -246,8 +246,8 @@ npm test
 dock geometry, state transitions, failure reasons, draft limits) and Host
 integration tests that stream a stubbed model call through the real route
 handler: per-style output contracts, the one-shot validation retry, the
-output-budget expansion, the deadline, a closed tab, a superseded session, and
-the composer route override.
+output-budget expansion, the `$`-escape and chrome stripping, the deadline, a
+closed tab, a superseded session, and the composer route override.
 
 ### Local profile install
 
