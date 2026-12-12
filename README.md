@@ -147,13 +147,15 @@ import { buildOptimizePrompt, detectLanguage } from 'oss-prompt-optimizer'
 
 `index.js` builds the meta-prompt with
 `buildOptimizePrompt(draft, 'auto', …, outputStyle, metaLanguage, diagnosis)`,
-sends the short user turn `"只输出优化后的提示词。"` / `"Output only the optimized prompt."`,
+sends the short user turn `"请严格按上述要求，只输出优化后的提示词。"` /
+`"Follow the instructions above and output only the optimized prompt."`,
 validates the answer with the engine's exported checks (`hasValidSections`,
-`hasSubstantialContent`, `REQUIRED_SECTIONS`), and streams it back over SSE
-(`meta` → `reset`? → `delta`* → `done` / `error`). That mirrors the upstream
+`hasSubstantialContent`, `REQUIRED_SECTIONS`), and streams it back over SSE:
+`meta`, then `delta`* and, on a retried attempt, a `reset` before that attempt's
+first delta, then `done` / `error`. That mirrors the upstream
 `PromptOptimizerService.optimize()` call shape — but the upstream service itself
-is **not** mounted, so this plugin owns its own route, validation loop, deadline,
-and SSE framing, and no second ✨ control or settings panel appears.
+is **not** mounted, so this plugin owns its own route, validation loop,
+deadline, and SSE framing, and no second ✨ control or settings panel appears.
 
 The draft is `$`-escaped before it reaches `buildOptimizePrompt()`: the engine
 splices it in with a *string* replacement, so `$'`, `` $` `` and `$&` in a draft
