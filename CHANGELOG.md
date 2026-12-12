@@ -64,7 +64,9 @@
   minted no publish token. It is now bound to `Stijnus/dsh-prompt-rewrite` and
   `.github/workflows/release.yml`; re-running the same tagged workflow
   published, and the artifact carries SLSA v1 provenance naming the new
-  repository. Neither the tag nor the version changed.
+  repository. Neither the tag nor the version changed. The checklist for this
+  error is in [RELEASING.md](RELEASING.md#troubleshooting); the panel messages
+  users can see are listed in [README.md](README.md#troubleshooting).
 
 ## 0.2.6 — 2026-12-05
 
