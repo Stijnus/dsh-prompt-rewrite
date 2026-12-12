@@ -99,6 +99,36 @@ unrelated local tags and blur the gated tag push that starts the publish.
   publish time (`npm view dsh-prompt-rewrite time --json`), in its own commit.
 - Announce in the DSH discussions thread if relevant.
 
+## Troubleshooting
+
+### `ENEEDAUTH` at the publish step
+
+```
+npm error code ENEEDAUTH
+npm error need auth This command requires you to be logged in to
+npm error https://registry.npmjs.org/
+```
+
+npm refused to mint a publish token because no trusted-publishing entry matched
+the OIDC claim. The tag and version are fine — the failure happens before
+`npm publish` consumes the version — so repair the binding and re-run the
+workflow. Check, in order:
+
+- `npm trust list dsh-prompt-rewrite` (needs a 2FA assertion) shows the
+  binding. An empty result, or a repository that is not
+  `Stijnus/dsh-prompt-rewrite`, is the cause.
+- The workflow filename is `release.yml`, the file name only, and it is the
+  workflow that actually runs on the tag.
+- A binding older than 48 hours that has never published has expired; recreate
+  it and release inside the window.
+- A renamed or transferred repository breaks a working binding (see [If the
+  repository is renamed](#if-the-repository-is-renamed)); recreate it for the
+  new path.
+
+Then re-run the failed workflow (`gh run rerun <run-id>`); the same tag
+publishes. Do not "fix" this with a local `npm publish`: it would consume the
+version without provenance.
+
 ## Local profile install (development)
 
 `install_bundle` links a local checkout, so the profile does not install this
