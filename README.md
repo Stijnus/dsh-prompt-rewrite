@@ -56,7 +56,7 @@ Restart the Harness (or refresh the Web UI). A ✨ **Optimize prompt** control a
 
 ## Install
 
-Requires Harness `>=0.2.1-rc.3 <0.3.0-0` and Node `>=22` (the rewrite engine's
+Requires Harness `>=0.2.1-rc.3 <0.4.0-0` and Node `>=22` (the rewrite engine's
 own floor). The bundle targets the Web profile: the desktop app or the Web UI.
 
 In the **DeepSeek Harness desktop app**: **Settings → Plugin Market**, then
