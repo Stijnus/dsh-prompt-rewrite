@@ -195,20 +195,28 @@ note is an `aria-live` status region.
 
 ## Troubleshooting
 
-The panel names why a rewrite did not land. The frequent ones:
+The panel names why a rewrite did not land. Every message is prefixed with
+**Optimization failed:**. The common ones, with what to do:
 
-| Panel message | Cause and fix |
+| Message after `Optimization failed:` | Cause and fix |
 | --- | --- |
-| This session is closed | The Session stopped being live before the rewrite started. Reopen one and retry. |
-| No model is available for this session yet | The Session has no recorded route: send one message, or set a default in Settings → Models. |
-| This draft is too long to rewrite | The draft exceeds 6 000 characters. Shorten it; the plugin never rewrites only a prefix. |
-| The model returned no text | The provider answered with an empty completion. Retry, or pick another model. |
-| The rewrite stopped before it finished | The stream ended without a terminal event (provider or proxy drop). Retry. |
-| The model hit the output limit | Both attempts ran out of budget. Retry with a shorter draft. |
-| A newer rewrite replaced this one | Another tab or window rewrote the same Session. |
-| This browser is not signed in | The browser lost its Harness session. Reload the page. |
-| Only the Harness owner can rewrite prompts | A non-owner peer called the route; rewrite from the owner's browser. |
-| The Harness rejected the request | A malformed or oversized request. Reload the page and retry. |
+| This session is closed. Open a session and try again. | The Session stopped being live before the rewrite started. Reopen one and retry. |
+| No model is available for this session yet. Send a message first. | The Session has no recorded route: send one message, or set a default in Settings → Models. |
+| This draft is too long to rewrite. Shorten it and try again. | The draft exceeds 6 000 characters; the plugin never rewrites only a prefix. |
+| The model returned no text. | The provider answered with an empty completion. Retry, or pick another model. |
+| The rewrite stopped before it finished. | The stream ended without a terminal event (provider or proxy drop). Retry. |
+| The model hit the output limit before finishing. Try a shorter draft. | Both attempts ran out of budget. Retry with a shorter draft. |
+| The model call failed. | The provider ended the call without a usable error message. Retry, and check the Harness log if it repeats. |
+| A newer rewrite replaced this one. | Another tab or window rewrote the same Session. |
+| This browser is not signed in to the Harness. Reload the page and try again. | The browser lost its Harness session. |
+| Only the Harness owner can rewrite prompts. | A non-owner peer called the route; rewrite from the owner's browser. |
+| The Harness rejected the request. | The request was malformed, oversized, or not a JSON POST. Reload the page and retry. |
+| The Harness sent a response this plugin cannot read. | A protocol mismatch (Host version drift). Reload the page; report it if it persists. |
+| `HTTP <status>`, for example `HTTP 502` | The Host or a proxy failed before naming a reason. Check the Harness log. |
+
+When the response carries no reason at all, the panel shows that HTTP status
+instead; free-form text — a provider's error message or a network failure — is
+shown as-is there too.
 
 Applying a rewrite replaces `@file` chips and quote blocks with their plain-text
 form; the panel says how many chips are affected before you apply. A rewrite
