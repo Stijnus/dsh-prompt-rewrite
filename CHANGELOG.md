@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.8 — 2026-12-13
+
+### Fixed
+
+- `engines.dsh` now allows the 0.3 release line (`>=0.2.1-rc.3 <0.4.0-0`), so the
+  plugin loads on DSH 0.3.0-rc.1 instead of being refused as incompatible and
+  left unusable.
+
 ## 0.2.7 — 2026-12-12
 
 ### Added
