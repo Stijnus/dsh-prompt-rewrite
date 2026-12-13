@@ -74,7 +74,7 @@ dsh plugin --profile web add dsh-prompt-rewrite
 
 ## 要求
 
-DeepSeek Harness `>=0.2.1-rc.3 <0.3.0-0`，Node `>=22`，Web profile（桌面版或 Web 界面）
+DeepSeek Harness `>=0.2.1-rc.3 <0.4.0-0`，Node `>=22`，Web profile（桌面版或 Web 界面）
 
 ## 相关链接
 
