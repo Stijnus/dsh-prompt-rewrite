@@ -131,7 +131,7 @@ export function apply(ctx, config) {
     ctx.webServer.register({
       kind: 'exact',
       path: ENDPOINT,
-      handler: (request, response) => serve(ctx, defaults, active, request, response),
+      handler: (request, response, peer) => serve(ctx, defaults, active, request, response, peer),
     }),
   )
 
@@ -139,7 +139,7 @@ export function apply(ctx, config) {
     ctx.webServer.register({
       kind: 'exact',
       path: DEFAULTS_ENDPOINT,
-      handler: (request, response) => serveDefaults(ctx, defaults, request, response),
+      handler: (request, response, peer) => serveDefaults(ctx, defaults, request, response, peer),
     }),
   )
 }
@@ -162,10 +162,11 @@ function positiveOf(value) {
  * @param defaults - resolved profile defaults.
  * @param request - Node request.
  * @param response - Node response.
+ * @param peer - the Peer WebServer admitted for this request, on DSH 0.3+.
  */
-async function serveDefaults(ctx, defaults, request, response) {
+async function serveDefaults(ctx, defaults, request, response, peer) {
   try {
-    const admission = ctx.connection.admit(request)
+    const admission = admitRequest(ctx, request, peer)
     if ('rejection' in admission) {
       respond(response, admission.rejection, { reason: 'unauthorized' })
       return
@@ -195,10 +196,11 @@ async function serveDefaults(ctx, defaults, request, response) {
  * @param active - per-Session in-flight controllers; a newer request supersedes.
  * @param request - Node request.
  * @param response - Node response.
+ * @param peer - the Peer WebServer admitted for this request, on DSH 0.3+.
  */
-async function serve(ctx, defaults, active, request, response) {
+async function serve(ctx, defaults, active, request, response, peer) {
   try {
-    const admission = ctx.connection.admit(request)
+    const admission = admitRequest(ctx, request, peer)
     if ('rejection' in admission) {
       respond(response, admission.rejection, { reason: 'unauthorized' })
       return
@@ -344,6 +346,33 @@ function reportAbort(ctx, deadline, response) {
     if (reason === 'timeout') ctx.logger?.warn?.(`prompt-optimizer: rewrite timed out after ${deadline.timeoutMs()}ms`)
     sendEvent(response, { type: 'error', reason })
   }
+}
+
+/**
+ * Resolve the Peer one request speaks for.
+ *
+ * DSH 0.3+ WebServer authenticates a `required` exact route before invoking its
+ * handler and passes the admitted Peer as the handler's third argument. Asking
+ * Connection to admit a second time is not just redundant: on 0.3 the
+ * `connection` service re-routes `connection.authentication` reads through the
+ * caller's Context, so `ctx.connection.admit()` throws
+ * `cannot get property "connection.authentication" without inject` for every
+ * plugin that injects only `connection`. The route's default `required` policy
+ * already ran Connection's trusted-Host fence and credential verifiers, so the
+ * supplied Peer is the same admission the old call computed.
+ *
+ * DSH 0.2.x has no per-route auth and calls handlers with `(request, response)`
+ * only; when no Peer is supplied, fall back to the explicit admission that line
+ * of DSH supports.
+ *
+ * @param ctx - plugin context exposing `connection`.
+ * @param request - Node request.
+ * @param peer - WebServer's admitted Peer, or undefined on 0.2.x.
+ * @returns the PeerAdmission the caller then owner-checks.
+ */
+function admitRequest(ctx, request, peer) {
+  if (peer !== undefined) return { peer }
+  return ctx.connection.admit(request)
 }
 
 /**

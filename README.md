@@ -247,8 +247,9 @@ validation retry and the one output-budget expansion.
 - Applying flattens `@file` reference chips into plain text; the panel says how
   many references are affected before you apply.
 - Requires a compatible Harness build with `conversation.input.right`,
-  `conversation.input.dock`, `settings.general.item`, `connection.admit()`,
-  `ctx.llm`, and `ctx.sessions`.
+  `conversation.input.dock`, `settings.general.item`, `ctx.connection` (the
+  WebServer-supplied Peer, or `connection.admit()` on 0.2), `ctx.llm`, and
+  `ctx.sessions`.
 
 ## Troubleshooting
 

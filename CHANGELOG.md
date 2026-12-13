@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.9 — 2026-12-13
+
+### Fixed
+
+- Rewriting works on DSH 0.3 again. The route used to call
+  `ctx.connection.admit()` for every request; on 0.3 Connection re-routes the
+  nested `connection.authentication` service through the caller's Context, so
+  the call threw `cannot get property "connection.authentication" without
+  inject` and every Optimize attempt failed with that text. The Host now uses
+  the Peer WebServer already admitted for the `required` exact route and only
+  falls back to `connection.admit()` on DSH 0.2, whose handlers receive no
+  Peer. Both the rewrite and the defaults endpoint are covered by tests.
+
 ## 0.2.8 — 2026-12-13
 
 ### Fixed

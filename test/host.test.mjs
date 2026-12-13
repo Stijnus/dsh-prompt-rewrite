@@ -357,6 +357,51 @@ test('rejects a non-owner caller', async (t) => {
   assert.equal(response.status, 403)
 })
 
+test('uses the Peer WebServer admitted instead of calling connection.admit()', async (t) => {
+  const h = await createHarness()
+  // DSH 0.3 re-routes `connection.authentication` reads through the caller's
+  // Context, so `connection.admit()` throws for a plugin that injects only
+  // `connection`. A supplied Peer must make the old call unnecessary.
+  h.ctx.connection.admit = () => {
+    throw new Error('connection.admit() must not be called when WebServer supplies a Peer')
+  }
+  const response = fakeResponse()
+  await h.optimize(
+    fakeRequest({ sessionId: 'sess-live', draft: 'review the release notes' }),
+    response,
+    { principal: { kind: 'owner' } },
+  )
+  const events = eventsOf(response)
+  assert.equal(response.status, 200)
+  assert.equal(events.at(-1).type, 'done')
+  assert.equal(events.at(-1).text, PLAIN_OUTPUT)
+})
+
+test('rejects a non-owner Peer supplied by WebServer', async (t) => {
+  const h = await createHarness()
+  h.ctx.connection.admit = () => {
+    throw new Error('connection.admit() must not be called when WebServer supplies a Peer')
+  }
+  const response = fakeResponse()
+  await h.optimize(
+    fakeRequest({ sessionId: 'sess-live', draft: 'hello' }),
+    response,
+    { principal: { kind: 'guest' } },
+  )
+  assert.equal(response.status, 403)
+})
+
+test('the defaults endpoint accepts a WebServer-supplied owner Peer', async (t) => {
+  const h = await createHarness({ outputStyle: 'sections' })
+  h.ctx.connection.admit = () => {
+    throw new Error('connection.admit() must not be called when WebServer supplies a Peer')
+  }
+  const response = fakeResponse()
+  await h.defaults(fakeRequest(undefined, 'GET'), response, { principal: { kind: 'owner' } })
+  assert.equal(response.status, 200)
+  assert.equal(JSON.parse(response.chunks.join('')).outputStyle, 'sections')
+})
+
 test('retries once with a diagnosis when the answer misses the contract', async (t) => {
   const h = await createHarness(undefined, {
     answers: (_system, index) => (index === 0 ? '## Role\nToo short.' : SECTIONED_OUTPUT),
