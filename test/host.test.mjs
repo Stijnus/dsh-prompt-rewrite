@@ -173,13 +173,19 @@ async function createHarness(config, options = {}) {
     },
     get: () => undefined,
     logger: { warn() {} },
-    llm: {
+      llm: {
       prepareCall: async (args) => {
         if (args.provider === 'gone') throw new Error('provider "gone" is not registered')
         prepares.push(args)
         return {
           config: { ...args },
           stream: (streamOptions) => {
+            // Mirror the host's prepared-call contract: dispatch must carry the
+            // exact config preparation resolved, temperature included.
+            const same = ['provider', 'model', 'reasoningEffort', 'temperature', 'maxTokens']
+              .every((key) => streamOptions[key] === args[key])
+              && JSON.stringify(streamOptions.stop) === JSON.stringify(args.stop)
+            if (!same) throw new Error('prepared LLM call config changed before adapter dispatch')
             const index = streamed
             streamed += 1
             systemSeen = streamOptions.system
@@ -257,6 +263,18 @@ test('streams a rewritten prompt from a stub model', async (t) => {
     h.calls[0].messages[0].content[0].text,
     'Follow the instructions above and output only the optimized prompt.',
   )
+})
+
+test('dispatches exactly the prepared config so the host accepts the call', async (t) => {
+  const h = await createHarness()
+
+  await optimizeOnce(h, { sessionId: 'sess-live', draft: 'make this shorter' })
+
+  // The host binds one resolved config to the prepared call and rejects any
+  // drift at dispatch, temperature included.
+  assert.equal(h.prepares[0].temperature, 0.2)
+  assert.equal(h.calls[0].temperature, 0.2)
+  assert.equal(h.calls[0].maxTokens, 1600)
 })
 
 test('detects a Chinese draft', async (t) => {

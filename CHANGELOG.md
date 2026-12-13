@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.10 — 2026-12-13
+
+### Fixed
+
+- The rewrite no longer fails with `prepared LLM call config changed before
+  adapter dispatch`. The sampling temperature is now part of the prepared call
+  config instead of being added at dispatch: the host binds one resolved config
+  to a prepared call and rejects any drift, so the extra `temperature` field
+  made every optimization fail on DSH 0.3. A regression test enforces the host's
+  config-equality contract.
+
 ## 0.2.9 — 2026-12-13
 
 ### Fixed

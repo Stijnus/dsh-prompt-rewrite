@@ -418,7 +418,7 @@ async function pickRoute(ctx, fallback, requested) {
 /** Resolve one call under the current adapter registration. */
 function prepareCall(ctx, route, maxTokens) {
   return ctx.llm.prepareCall(
-    { provider: route.provider, model: route.model, maxTokens },
+    { provider: route.provider, model: route.model, maxTokens, temperature: TEMPERATURE },
     undefined,
     (controls) => controls,
   )
@@ -495,7 +495,6 @@ async function runModel(call, system, metaLanguage, sessionId, signal, onDelta) 
     ...call.config,
     messages,
     system,
-    temperature: TEMPERATURE,
     purpose: 'prompt-rewrite',
     ...sessionId === '' ? {} : { sessionId },
     signal,
