@@ -70,7 +70,7 @@ dsh plugin --profile web add dsh-prompt-rewrite
 
 ## 命名说明
 
-本插件以 `dsh-prompt-rewrite` 发布：npm 上 `dsh-prompt-optimizer` 这个名字属于另一位作者，两者无关。旧名 `@stijnus/dsh-prompt-optimizer` 已标记弃用并指向本包。
+本插件以 `dsh-prompt-rewrite` 发布：npm 上 `dsh-prompt-optimizer` 这个名字属于另一位作者，两者无关。旧名 `@stijnus/dsh-prompt-optimizer` 已不再发布。
 
 ## 要求
 

@@ -84,8 +84,9 @@ Market sources are cached for 10 minutes per URL by the Host, so a newly
 published version can take that long to appear in an open market panel.
 
 > **Package name:** install `dsh-prompt-rewrite`. The unscoped npm name
-> `dsh-prompt-optimizer` belongs to another author, and the old scoped
-> `@stijnus/dsh-prompt-optimizer` points here. The rewrite engine is
+> `dsh-prompt-optimizer` belongs to another author. The old scoped
+> `@stijnus/dsh-prompt-optimizer` is no longer published on npm. The rewrite
+> engine is
 > [`oss-prompt-optimizer`](https://www.npmjs.com/package/oss-prompt-optimizer).
 
 ## Usage
