@@ -51,6 +51,17 @@ const REPOSITORY_URL = 'https://github.com/Stijnus/dsh-prompt-rewrite'
 /** Read the running package version for the version endpoint. */
 const packageJson = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 
+/** Read the installed manifest on each request so a linked bump shows at once. */
+function currentVersion() {
+  try {
+    const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
+    if (typeof version === 'string' && version !== '') return version
+  } catch {
+    // A missing or unreadable manifest leaves the loaded version.
+  }
+  return packageJson.version
+}
+
 /**
  * Profile-level defaults for the rewrite shape and the whole-call deadline.
  * Override them in `cordis.patch.yml`:
@@ -162,7 +173,7 @@ export function apply(ctx, config) {
 
   const versionProbe = createVersionProbe({
     name: PACKAGE_NAME,
-    current: packageJson.version,
+    current: currentVersion,
     repository: REPOSITORY_URL,
   })
   ctx.effect(() =>
@@ -251,7 +262,7 @@ async function serveVersion(ctx, probe, request, response, peer) {
     } catch {
       respond(response, 200, {
         name: PACKAGE_NAME,
-        current: packageJson.version,
+        current: currentVersion(),
         latest: null,
         status: 'unreachable',
         registry: null,
