@@ -1,13 +1,24 @@
 # Releasing
 
-Releases are tag-driven. Pushing a `vX.Y.Z` tag runs
-`.github/workflows/release.yml`, which:
+> **Shared release pipeline (current).** `.github/workflows/release.yml` is a
+> thin caller of the reusable workflow in
+> [`Stijnus/dsh-plugin-workflows`](https://github.com/Stijnus/dsh-plugin-workflows).
+> A `v*` tag validates the tag, installs, typechecks/builds/tests, publishes to
+> npm with provenance, creates the GitHub Release with the exact npm tarball and
+> SHA-256, records the publish time in `market-index.json` (this repository and
+> the suite index) and purges jsDelivr. **The market-index update is automatic**
+> — no manual edit or commit is needed after npm confirms the version.
+> `workflow_dispatch` is a dry run; set `sync_index=true` to refresh the indexes
+> for an already published version. Trusted-publishing setup and the release
+> steps below remain valid unless they mention a separate `github-release.yml`
+> or a manual market-index update.
 
-1. checks that the tag matches `package.json` `version`,
-2. installs and runs the tests,
-3. skips publishing when that version already exists on the registry,
-4. publishes with `npm publish --provenance --access public`,
-5. waits until the registry exposes the new version.
+Releases are tag-driven. Pushing a `vX.Y.Z` tag runs the shared release
+workflow, which validates the tag against `package.json`, installs
+dependencies, runs the tests and optional checks, skips publishing when that
+version already exists on the registry, publishes with
+`npm publish --provenance --access public`, waits until the registry exposes
+the new version, creates the GitHub Release and updates the market indexes.
 
 The workflow authenticates with npm **trusted publishing** (OIDC), so no
 `NPM_TOKEN` secret is stored in GitHub.
@@ -95,8 +106,9 @@ unrelated local tags and blur the gated tag push that starts the publish.
   Expect `https://slsa.dev/provenance/v1` whose predicate names
   `https://github.com/Stijnus/dsh-prompt-rewrite` and
   `.github/workflows/release.yml`.
-- Record the new version in the plugin market index with the registry's exact
-  publish time (`npm view dsh-prompt-rewrite time --json`), in its own commit.
+- The shared workflow records the new version in the plugin and suite market
+  indexes from the registry's exact publish time; no manual index commit is
+  needed. Recover with a manual `sync_index=true` run if the index step failed.
 - Announce in the DSH discussions thread if relevant.
 
 ## Troubleshooting
