@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+## 0.2.12 — 2027-01-01
+
+### Added
+
+- **My Plugins → Prompt Rewrite → Settings** now shows the same **Prompt style**
+  row as Settings → General, backed by the same browser override and
+  `/prompt-optimizer/defaults` read.
+- **Latest release** in the plugin page's right-hand **Version information**
+  rail (below the native Current version, Code source and Package name facts)
+  compares the installed version with the latest npm release, shows the latest
+  version and the time of the last check, links to a newer GitHub release, and
+  has **Check again**. It stays beside the settings row instead of scrolling
+  below it; the card is mounted into the rail with a React portal because DSH
+  exposes no slot inside that rail. The Host route
+  `GET /prompt-optimizer/version` reads the npm registry (with npm's mainland
+  mirror as fallback), caches a successful answer for five minutes, and reports
+  unpublished and unreachable states instead of failing the page.
+  `?refresh=1` bypasses the cache.
+
 ## 0.2.11 — 2026-12-29
 
 ### Changed

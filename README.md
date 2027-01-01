@@ -122,6 +122,18 @@ which clears it again. A profile can set the default for everyone through the
 plugin's `Config` (see [Configuration](#configuration)). The result panel names
 the style that produced it.
 
+On **My Plugins → Prompt Rewrite → Settings**, the same **Prompt style** row
+appears in the bundle page's main column. Beside it, the right-hand **Version
+information** rail shows a **Latest release** card below the native Current
+version, Code source, and Package name facts: it compares the installed version
+with the latest npm release, offers **Check again**, and links to a newer GitHub
+release. It stays beside the settings instead of scrolling below the row. A
+copy installed with `link:` is never replaced automatically — update its git
+checkout or install the new release from npm. The Host asks npm (falling back
+to npm's mainland mirror), caches a successful answer for five minutes, and
+reports unpublished and unreachable states instead of failing the page;
+**Check again** bypasses the cache.
+
 ### What the rewrite guarantees
 
 - **Contract-checked output.** The answer is validated as plain / sectioned /
@@ -153,10 +165,12 @@ the style that produced it.
 
 ## How it works
 
-- **Host half** — registers two same-origin, owner-only endpoints on the Harness
-  web server: `POST /prompt-optimizer/optimize` streams SSE (`meta`, `reset`,
-  `delta`, `done`, `error`) and `GET /prompt-optimizer/defaults` reports the
-  profile-configured style for the settings row.
+- **Host half** — registers three same-origin, owner-only endpoints on the
+  Harness web server: `POST /prompt-optimizer/optimize` streams SSE (`meta`,
+  `reset`, `delta`, `done`, `error`), `GET /prompt-optimizer/defaults` reports
+  the profile-configured style for the settings row, and
+  `GET /prompt-optimizer/version` reports the latest npm release beside the
+  running version for the rail card (`?refresh=1` bypasses its cache).
 - A rewrite request carries the draft, the requested style, and the composer's
   pending route. The Host prepares the first route that accepts the call — the
   composer's model, then the Session's last route, then the profile default —
@@ -169,10 +183,13 @@ the style that produced it.
   diagnosis, and streamed back. A second rewrite of the same Session aborts the
   first; a disconnect aborts the model call; one deadline covers every attempt.
 - **Client half** — registers the ✨ control into `conversation.input.right`, the
-  result panel into `conversation.input.dock`, and the style row into
-  `settings.general.item`. It sends the draft, aborts superseded requests,
-  follows the stream unless you scroll up, and replaces the draft only through
-  the composer's `setDraft`.
+  result panel into `conversation.input.dock`, the style row into
+  `settings.general.item`, the same row as `plugins.bundle.config` for the My
+  Plugins Settings tab, and the rail card as `plugins.bundle.settings` (mounted
+  into `[data-plugin-detail="dsh-prompt-rewrite"] [data-package-info]` with a
+  `react-dom` portal). It sends the draft, aborts superseded requests, follows
+  the stream unless you scroll up, and replaces the draft only through the
+  composer's `setDraft`.
 
 ### Where the rewrite logic lives
 
@@ -197,8 +214,9 @@ appears.
 
 | File | Role |
 | --- | --- |
-| `index.js` | Host half: both endpoints, owner guard, route resolution, validation and one retry, output-budget expansion, deadline, supersede and disconnect handling. |
-| `client.js` | Browser half: `conversation.input.right` control, `conversation.input.dock` panel, `settings.general.item` row. |
+| `index.js` | Host half: the three endpoints, owner guard, route resolution, validation and one retry, output-budget expansion, deadline, supersede and disconnect handling. |
+| `client.js` | Browser half: `conversation.input.right` control, `conversation.input.dock` panel, `settings.general.item` row, `plugins.bundle.config` row, and the `plugins.bundle.settings` rail card. |
+| `lib/version-check.js` | npm registry version helper: semver compare, registry fallback, and the cached probe used by `GET /prompt-optimizer/version`. |
 | `cordis.patch.yml` | Inserts the `prompt-optimizer` Host row. |
 | `locale/*.json` | Plugin Manager / Settings display metadata. |
 | `icon.svg` | Original artwork. |
@@ -245,12 +263,14 @@ validation retry and the one output-budget expansion.
   only when you press **Use**.
 - A failed or interrupted rewrite cannot be applied; the original draft stays
   editable, and only a completed result enables **Use**.
+- The version card asks the npm registry for this package's latest version and
+  sends nothing about your profile or drafts to it.
 - Applying flattens `@file` reference chips into plain text; the panel says how
   many references are affected before you apply.
 - Requires a compatible Harness build with `conversation.input.right`,
-  `conversation.input.dock`, `settings.general.item`, `ctx.connection` (the
-  WebServer-supplied Peer, or `connection.admit()` on 0.2), `ctx.llm`, and
-  `ctx.sessions`.
+  `conversation.input.dock`, `settings.general.item`, `plugins.bundle.config`,
+  `plugins.bundle.settings`, `ctx.connection` (the WebServer-supplied Peer, or
+  `connection.admit()` on 0.2), `ctx.llm`, and `ctx.sessions`.
 
 ## Troubleshooting
 
@@ -288,9 +308,12 @@ npm test
 
 `npm test` runs `node --test`: Client render tests (module identity, slot
 registrations, dock geometry, state transitions, style preference, failure
-reasons, draft limits, the reference warning, **Use** gating, locale key parity)
-and Host integration tests that stream a stubbed model call through the real
-route handler: per-style output contracts, the one-shot validation retry, the
+reasons, draft limits, the reference warning, **Use** gating, locale key parity,
+the My Plugins Settings tab, and the right-rail version card with every check
+state and **Check again**), version helper and route tests (semver compare,
+registry fallback, cache and refresh, owner/405 enforcement), and Host
+integration tests that stream a stubbed model call through the real route
+handler: per-style output contracts, the one-shot validation retry, the
 output-budget expansion, `$`-escape and chrome stripping, the deadline, a closed
 tab, a superseded session, owner checks, and the composer route override.
 

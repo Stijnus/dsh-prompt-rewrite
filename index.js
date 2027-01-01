@@ -1,9 +1,12 @@
 /**
  * Host half of the Prompt Rewrite plugin.
  *
- * Two same-origin endpoints serve the composer and its settings row:
+ * Three same-origin endpoints serve the composer, its settings row, and the
+ * My Plugins version card:
  * - `POST /prompt-optimizer/optimize` streams `meta`, `reset`, `delta`, `done`, `error`.
  * - `GET  /prompt-optimizer/defaults` reports the profile-configured style.
+ * - `GET  /prompt-optimizer/version` reports the latest npm release beside the
+ *   running version for a locally linked copy.
  *
  * `outputStyle` selects the shape the engine emits: `plain` (heading-free
  * paragraphs), `sections` (## Role / ## Task / ## Context / ## Format) or
@@ -20,6 +23,8 @@
  */
 
 import z from '@deepseek-ai/schemastery'
+import { readFileSync } from 'node:fs'
+import { createVersionProbe } from './lib/version-check.js'
 import {
   buildOptimizePrompt,
   detectLanguage,
@@ -36,6 +41,15 @@ import {
 export const name = 'prompt-optimizer'
 
 export const inject = ['connection', 'llm', 'sessions', 'webServer']
+
+/** Package identity used by the version check. */
+const PACKAGE_NAME = 'dsh-prompt-rewrite'
+
+/** Repository linked from the version card's release link. */
+const REPOSITORY_URL = 'https://github.com/Stijnus/dsh-prompt-rewrite'
+
+/** Read the running package version for the version endpoint. */
+const packageJson = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 
 /**
  * Profile-level defaults for the rewrite shape and the whole-call deadline.
@@ -66,6 +80,9 @@ const ENDPOINT = '/prompt-optimizer/optimize'
 
 /** Same-origin endpoint the settings row reads its effective default from. */
 const DEFAULTS_ENDPOINT = '/prompt-optimizer/defaults'
+
+/** Same-origin endpoint the plugin page's rail card reads its version status from. */
+const VERSION_ENDPOINT = '/prompt-optimizer/version'
 
 /** Request bound: one draft per call, matching the Client's own bound. */
 const MAX_BODY_BYTES = 64 * 1024
@@ -142,6 +159,19 @@ export function apply(ctx, config) {
       handler: (request, response, peer) => serveDefaults(ctx, defaults, request, response, peer),
     }),
   )
+
+  const versionProbe = createVersionProbe({
+    name: PACKAGE_NAME,
+    current: packageJson.version,
+    repository: REPOSITORY_URL,
+  })
+  ctx.effect(() =>
+    ctx.webServer.register({
+      kind: 'exact',
+      path: VERSION_ENDPOINT,
+      handler: (request, response, peer) => serveVersion(ctx, versionProbe, request, response, peer),
+    }),
+  )
 }
 
 /** Read a style string from a plain config value or a schemastery ref. */
@@ -184,6 +214,54 @@ async function serveDefaults(ctx, defaults, request, response, peer) {
     // The settings row reads this endpoint; a partial service graph must still
     // answer in the JSON shape it expects instead of a bare status.
     ctx.logger?.warn?.('prompt-optimizer: defaults read failed', error)
+    if (response.headersSent === true) closeStream(response)
+    else respond(response, 500, { reason: shortReason(error) })
+  }
+}
+
+/**
+ * Report the latest npm release beside the running version for a linked copy.
+ * The probe caches a successful answer for five minutes; `?refresh=1` (Check
+ * again) asks the registry again. Registry failures become a status value so
+ * the Plugins page can show a retryable message instead of an HTTP error.
+ * @param ctx - plugin context.
+ * @param probe - cached version probe built once per apply.
+ * @param request - Node request.
+ * @param response - Node response.
+ * @param peer - the Peer WebServer admitted for this request, on DSH 0.3+.
+ */
+async function serveVersion(ctx, probe, request, response, peer) {
+  try {
+    const admission = admitRequest(ctx, request, peer)
+    if ('rejection' in admission) {
+      respond(response, admission.rejection, { reason: 'unauthorized' })
+      return
+    }
+    if (admission.peer.principal.kind !== 'owner') {
+      respond(response, 403, { reason: 'forbidden' })
+      return
+    }
+    if (request.method !== 'GET') {
+      respond(response, 405, { reason: 'method-not-allowed' })
+      return
+    }
+    const url = new URL(request.url ?? VERSION_ENDPOINT, 'http://localhost')
+    try {
+      respond(response, 200, await probe(url.searchParams.get('refresh') === '1'))
+    } catch {
+      respond(response, 200, {
+        name: PACKAGE_NAME,
+        current: packageJson.version,
+        latest: null,
+        status: 'unreachable',
+        registry: null,
+        npmUrl: `https://www.npmjs.com/package/${PACKAGE_NAME}`,
+        releaseUrl: `${REPOSITORY_URL}/releases/latest`,
+        checkedAt: Date.now(),
+      })
+    }
+  } catch (error) {
+    ctx.logger?.warn?.('prompt-optimizer: version check failed', error)
     if (response.headersSent === true) closeStream(response)
     else respond(response, 500, { reason: shortReason(error) })
   }

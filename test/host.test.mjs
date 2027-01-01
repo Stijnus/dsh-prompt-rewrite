@@ -23,6 +23,7 @@ const ROOT = new URL('../', import.meta.url)
 
 const OPTIMIZE = '/prompt-optimizer/optimize'
 const DEFAULTS = '/prompt-optimizer/defaults'
+const VERSION = '/prompt-optimizer/version'
 
 const CORDIS_SHIM = `export class Service {
   constructor(ctx, config) { this.ctx = ctx; this.config = config ?? {} }
@@ -45,6 +46,8 @@ async function buildFixture() {
   )
   await writeFile(join(cordisDir, 'index.js'), CORDIS_SHIM)
   await cp(new URL('index.js', ROOT), join(dir, 'plugin.mjs'))
+  await cp(new URL('lib', ROOT), join(dir, 'lib'), { recursive: true })
+  await cp(new URL('package.json', ROOT), join(dir, 'package.json'))
   return dir
 }
 
@@ -215,6 +218,7 @@ async function createHarness(config, options = {}) {
     handlers,
     optimize: handlers.get(OPTIMIZE),
     defaults: handlers.get(DEFAULTS),
+    version: handlers.get(VERSION),
     system: () => systemSeen,
   }
 }
@@ -224,13 +228,14 @@ function optimizeOnce(h, body) {
   return h.optimize(fakeRequest(body), response).then(() => response)
 }
 
-test('exposes the bundle identity, Config schema and both routes', async (t) => {
+test('exposes the bundle identity, Config schema and all three routes', async (t) => {
   const h = await createHarness()
   assert.equal(h.module.name, 'prompt-optimizer')
   assert.ok(h.module.inject.includes('llm'))
   assert.equal(typeof h.module.Config, 'function', 'Config schema export missing')
   assert.equal(h.optimize instanceof Function, true)
   assert.equal(h.defaults instanceof Function, true)
+  assert.equal(h.version instanceof Function, true)
 })
 
 test('streams a rewritten prompt from a stub model', async (t) => {

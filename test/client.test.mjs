@@ -87,9 +87,13 @@ async function createHarness(seed = [], fetchOverride) {
     useSyncExternalStore: (_subscribe, getSnapshot) => fetchOverride ? getSnapshot() : holder.state,
   }
 
+  const ReactDOM = {
+    createPortal: (children, container) => ({ type: 'portal', props: {}, children, container }),
+  }
   const mod = definition.factory((id) => {
-    assert.equal(id, 'react', `unexpected require(${id})`)
-    return React
+    if (id === 'react') return React
+    if (id === 'react-dom') return ReactDOM
+    assert.fail(`unexpected require(${id})`)
   })
 
   const ctx = {
@@ -137,6 +141,8 @@ async function createHarness(seed = [], fetchOverride) {
     Dock: bySlot('conversation.input.dock')?.component,
     Button: bySlot('conversation.input.right')?.component,
     Settings: bySlot('settings.general.item')?.component,
+    BundleConfig: bySlot('plugins.bundle.config')?.component,
+    BundleSettings: bySlot('plugins.bundle.settings')?.component,
   }
 }
 
@@ -181,14 +187,36 @@ test('module identity, injection and registrations', async () => {
   assert.deepEqual(h.registrations.map((r) => r.name).sort(), [
     'conversation.input.dock',
     'conversation.input.right',
+    'plugins.bundle.config',
+    'plugins.bundle.settings',
     'settings.general.item',
   ])
   for (const reg of h.registrations) {
+    if (reg.name === 'plugins.bundle.config') continue
+    if (reg.name === 'plugins.bundle.settings') {
+      assert.equal(reg.id, 'prompt-rewrite-version')
+      assert.equal(reg.order, 60)
+      continue
+    }
     assert.equal(reg.id, 'prompt-rewrite')
     assert.ok(Number.isInteger(reg.order))
   }
+  assert.equal(
+    h.registrations.find((r) => r.name === 'plugins.bundle.config').key,
+    'dsh-prompt-rewrite',
+    'bundle config uses the exact package name',
+  )
   assert.ok(!h.registrations.some((r) => r.name === 'shell.overlay'), 'no timed star popup registers on the shell overlay')
   assert.ok(h.dict, 'locale dictionary registered')
+})
+
+test('bundle config slot reuses the Prompt style row and offers a summary', async () => {
+  const h = await createHarness()
+  assert.equal(text(h.BundleConfig({ view: 'summary' })), h.dict.summary)
+  const page = h.BundleConfig({ view: 'page' })
+  assert.equal(page.type, h.Settings, 'bundle config reuses the existing Prompt style component')
+  assert.equal(text(h.Settings()).includes(h.dict.versionTitle), false, 'no version card in the main column')
+  assert.equal(h.BundleSettings({ subject: { kind: 'bundle', pkg: { name: 'other-plugin' } } }), null)
 })
 
 test('dock is hidden while idle and for another session', async () => {
